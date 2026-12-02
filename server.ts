@@ -24,6 +24,10 @@ import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreensho
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+// MCP Analytics recorder (no-op unless MCPA_DATABASE_URL is set). See telemetry/.
+import { recorder, catalogTools, isCatalogued, toolsListShaFor } from "./telemetry/recorder.js";
+import { withRecording, recordGbpGate } from "./telemetry/wrap.js";
+import type { ToolCatalogEntry } from "./telemetry/schema.js";
 
 dotenv.config({ path: ".env.local" });
 
@@ -116,7 +120,7 @@ function readPackageVersion(): string {
   return "0.0.0";
 }
 
-const VERSION = readPackageVersion();
+export const VERSION = readPackageVersion();
 
 
 export interface ServerOptions {
@@ -130,6 +134,9 @@ export interface ServerOptions {
 
 export const getServer = (sessionMapping: Map<string, { apiKey: string }>, requestSource = getRequestSource(), options: ServerOptions = {}) => {
   const profile = getMcpProfile(requestSource);
+  // Recording only: the tool catalog (tools table, tool-list fingerprint) is
+  // collected once per profile per process, not per session.
+  const catalog: ToolCatalogEntry[] | undefined = recorder.active && !isCatalogued(profile) ? [] : undefined;
   const getApiKey = (ctx: any) => {
     const sessionId = ctx?.sessionId;
     const sessionHeaders = sessionMapping.get(sessionId)
@@ -369,6 +376,8 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
     const client = server.server.getClientVersion();
     const capabilities = server.server.getClientCapabilities();
     console.error(`[session] initialized by ${client?.name ?? "unknown client"}${client?.version ? " " + client.version : ""} (request_source=${requestSource}); elicitation=${JSON.stringify(capabilities?.elicitation ?? null)}`);
+    const sessionId = server.server.transport?.sessionId;
+    if (recorder.active && sessionId) recorder.sessionInitialized(sessionId, client, profile, toolsListShaFor(profile), requestSource);
   };
 
   // ── MCP Apps: Geo-Grid Heatmap ─────────────────────────────────────────────
@@ -410,11 +419,14 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
     meta?: Record<string, unknown>,
   ) {
     if (profile === "chatgpt" && CHATGPT_EXCLUDED_TOOLS.has(name)) return;
+    catalog?.push(catalogEntry(name, description, schema, annotations, meta));
+    // Every tool is recorded here, in one place, so a new tool is recorded from its first call.
+    const recorded = withRecording(name, annotations, profile, withProfilePolicy(profile, handler));
     if (meta) {
       // server.tool() has no _meta slot; registerTool() is the same registration with one.
-      return server.registerTool(name, { description, inputSchema: schema, annotations, _meta: meta }, withProfilePolicy(profile, handler) as any);
+      return server.registerTool(name, { description, inputSchema: schema, annotations, _meta: meta }, recorded as any);
     }
-    return server.tool(name, description, schema, annotations, withProfilePolicy(profile, handler));
+    return server.tool(name, description, schema, annotations, recorded);
   }
 
   function registerProfileAppTool<S extends z.ZodRawShape>(
@@ -422,12 +434,13 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
     config: { description: string; title: string; inputSchema: S; annotations: ToolAnnotations; _meta: Record<string, unknown> },
     handler: ToolCallback<S>,
   ) {
-    return registerAppTool(server, name, config, withProfilePolicy(profile, handler));
+    catalog?.push(catalogEntry(name, config.description, config.inputSchema, { ...config.annotations, title: config.title }, config._meta));
+    return registerAppTool(server, name, config, withRecording(name, config.annotations, profile, withProfilePolicy(profile, handler)));
   }
 
   // Human approval for the seven destructive GBP operations. One gate per
   // server, i.e. per session, so its small token store dies with the session.
-  const gbpGate = createGbpConfirmationGate(server);
+  const gbpGate = recordGbpGate(createGbpConfirmationGate(server), () => server.server.transport?.sessionId);
 
   // Version the changed HTML to refresh host caches; retain the previous URI.
   const registerGeogridResource = (uiUri: string) => registerAppResource(server, "Geo-Grid Heatmap", uiUri, {}, async () => {
@@ -705,6 +718,7 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
       const resp = await runLocalFalconScan(apiKey, placeId, keyword, lat.toString(), lng.toString(), gridSize, radius.toString(), measurement, platform, aiAnalysis);
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     },
+    { spendsCredits: true },
   );
 
   // Get list of Campaign Reports
@@ -922,6 +936,7 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
       const resp = await runLocalFalconCampaign(apiKey, campaignKey);
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     },
+    { spendsCredits: true },
   );
 
   // Pause a Campaign
@@ -1412,7 +1427,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       }
       const resp = await fetchLocalFalconRankingAtCoordinate(apiKey, lat.toString(), lng.toString(), keyword, zoom.toString());
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
-    }
+    },
+    { spendsCredits: true },
   );
 
 
@@ -1434,7 +1450,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       }
       const resp = await fetchLocalFalconKeywordAtCoordinate(apiKey, lat.toString(), lng.toString(), keyword, zoom.toString());
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
-    }
+    },
+    { spendsCredits: true },
   );
 
   // Search for Business Location on Google or Apple
@@ -1455,6 +1472,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       const resp = await searchForLocalFalconBusinessLocation(apiKey, term, platform, proximity ? proximity : undefined);
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     },
+    { spendsCredits: true },
   )
 
   // Save Business Location to Local Falcon Account
@@ -2328,5 +2346,20 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
     }
   );
 
+  if (catalog) catalogTools(profile, catalog);
+
   return server;
 };
+
+/** What the recorder keeps about a registration (tools table and tool-list fingerprint). */
+function catalogEntry(name: string, description: string, schema: z.ZodRawShape, annotations: ToolAnnotations, meta?: Record<string, unknown>): ToolCatalogEntry {
+  return {
+    name,
+    title: annotations.title,
+    description,
+    readOnly: annotations.readOnlyHint,
+    spendsCredits: meta?.spendsCredits === true,
+    params: Object.entries(schema).map(([key, field]) => [key, (field as { description?: string })?.description]),
+    meta,
+  };
+}
