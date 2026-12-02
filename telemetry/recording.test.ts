@@ -96,17 +96,11 @@ describe("every tool is recorded", () => {
     });
   }
 
-  test("the five credit-spending tools carry _meta.spendsCredits", async () => {
+  test("the three credit-spending tools carry _meta.spendsCredits (coordinate checks record no charge)", async () => {
     const { client } = await connect("normal");
     const { tools } = await client.listTools();
     const spending = tools.filter((t) => (t._meta as any)?.spendsCredits === true).map((t) => t.name).sort();
-    expect(spending).toEqual([
-      "getLocalFalconKeywordAtCoordinate",
-      "getLocalFalconRankingAtCoordinate",
-      "runLocalFalconCampaign",
-      "runLocalFalconScan",
-      "searchForLocalFalconBusinessLocation",
-    ]);
+    expect(spending).toEqual(["runLocalFalconCampaign", "runLocalFalconScan", "searchForLocalFalconBusinessLocation"]);
   });
 });
 
@@ -155,7 +149,7 @@ describe("a recorded tool call", () => {
     expect(scan[1]).toBe("Run Ranking Scan");
     expect(scan[2]).toBe("Scans & campaign runs");
     expect(scan[4]).toBe(true);
-    expect(tools.filter((t) => t[4] === true)).toHaveLength(5);
+    expect(tools.filter((t) => t[4] === true)).toHaveLength(3);
 
     // The API key never appears in anything written.
     const everything = JSON.stringify(sql.queries.map((q) => q.params.map((p) => (Buffer.isBuffer(p) ? p.toString() : p))));
@@ -203,6 +197,38 @@ describe("a recorded tool call", () => {
     expect(waits).toHaveLength(7);
     expect(waits.filter((w) => w >= 500).length).toBeGreaterThanOrEqual(1);
     expect(waits.filter((w) => w < 100).length).toBeGreaterThanOrEqual(4);
+  });
+
+  test("credit keys: scan report_key (202 pending), campaign keys, and aiAnalysis in args", async () => {
+    const { live, sql } = await startLive();
+    const { client } = await connect("normal");
+    responses = [{ status: 202, body: { success: true, data: { report_key: "f00dfeedf00dfee" } } }];
+    await client.callTool({
+      name: "runLocalFalconScan",
+      arguments: { placeId: "p1", keyword: "dentist", lat: 1, lng: 2, gridSize: "3", radius: 1, measurement: "mi", platform: "google", aiAnalysis: true },
+    });
+    responses = [{ status: 200, body: { success: true, data: { message: "Campaign run started" } } }];
+    await client.callTool({ name: "runLocalFalconCampaign", arguments: { campaignKey: "camp-run-1" } });
+    await client.callTool({ name: "reactivateLocalFalconCampaign", arguments: { campaignKey: "camp-react-1" } });
+    await client.callTool({ name: "pauseLocalFalconCampaign", arguments: { campaignKey: "camp-pause-1" } });
+    await settle();
+    await live.flush(2_000);
+    const byTool = new Map(sql.rows("tool_calls", 12).map((r) => [r[3], r]));
+    const scan = byTool.get("runLocalFalconScan")!;
+    expect(scan[10]).toBe("f00dfeedf00dfee");
+    expect(JSON.parse(scan[4] as string).aiAnalysis).toBe(true);
+    expect(byTool.get("runLocalFalconCampaign")![11]).toBe("camp-run-1");
+    expect(byTool.get("reactivateLocalFalconCampaign")![11]).toBe("camp-react-1");
+    expect(byTool.get("pauseLocalFalconCampaign")![11]).toBeNull();
+  });
+
+  test("createLocalFalconCampaign records the new campaign's key from its result", async () => {
+    const { creditKeys } = await import("./wrap");
+    const result = (data: unknown) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
+    expect(creditKeys("createLocalFalconCampaign", {}, result({ success: true, data: { campaign_key: "c1" } })).campaignKey).toBe("c1");
+    expect(creditKeys("createLocalFalconCampaign", {}, result({ data: { report_key: "c2" } })).campaignKey).toBe("c2");
+    expect(creditKeys("runLocalFalconScan", {}, result({ message: "timed out" })).scanKey).toBeUndefined();
+    expect(creditKeys("getLocalFalconRankingAtCoordinate", {}, result({ report_key: "x" }))).toEqual({});
   });
 
   test("initialize records the session's client and platform", async () => {

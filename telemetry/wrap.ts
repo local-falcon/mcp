@@ -21,7 +21,34 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const REPORT_KEY = /"report_key"\s*:\s*"([A-Za-z0-9]+)"/;
+/** The first string value of any of these JSON keys in the result text. */
+function keyIn(text: string, names: string[]): string | undefined {
+  for (const name of names) {
+    const match = new RegExp(`"${name}"\\s*:\\s*"([^"]{1,200})"`).exec(text);
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
+/**
+ * Keys that let the nightly job join Local Falcon's credit records:
+ * the scan's report_key, and the campaign key for campaign runs, creates and
+ * reactivations. Other tools record neither.
+ */
+export function creditKeys(name: string, args: any, result: any): { scanKey?: string; campaignKey?: string } {
+  switch (name) {
+    case "runLocalFalconScan":
+      // Present on a completed scan and on the 202 "still processing" response; absent on the timeout fallback.
+      return { scanKey: result ? keyIn(resultText(result), ["report_key"]) : undefined };
+    case "runLocalFalconCampaign":
+    case "reactivateLocalFalconCampaign":
+      return { campaignKey: typeof args?.campaignKey === "string" ? args.campaignKey : undefined };
+    case "createLocalFalconCampaign":
+      return { campaignKey: result ? keyIn(resultText(result), ["campaign_key", "report_key", "key"]) : undefined };
+    default:
+      return {};
+  }
+}
 
 function resultText(result: any): string {
   const content = result?.content;
@@ -56,9 +83,7 @@ export function withRecording<H extends (...args: any[]) => any>(
     const sessionId: string = extra?.sessionId ?? currentTrace()?.sessionId ?? "unknown";
     const finish = (outcome: "ok" | "tool_error" | "exception", result: any, error?: string) =>
       safely(() => {
-        let scanKey: string | undefined;
-        if (/^run/.test(name) && result) scanKey = REPORT_KEY.exec(resultText(result))?.[1];
-        const campaignKey = typeof args?.campaignKey === "string" ? args.campaignKey : undefined;
+        const { scanKey, campaignKey } = creditKeys(name, args, result);
         recorder.toolCall({
           id, startedAt, sessionId, tool: name, args, response: result, outcome,
           error: error ?? (outcome === "tool_error" ? resultText(result).slice(0, 2_000) : undefined),

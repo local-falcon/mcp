@@ -1427,8 +1427,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       }
       const resp = await fetchLocalFalconRankingAtCoordinate(apiKey, lat.toString(), lng.toString(), keyword, zoom.toString());
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
-    },
-    { spendsCredits: true },
+    }
   );
 
 
@@ -1450,8 +1449,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       }
       const resp = await fetchLocalFalconKeywordAtCoordinate(apiKey, lat.toString(), lng.toString(), keyword, zoom.toString());
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
-    },
-    { spendsCredits: true },
+    }
   );
 
   // Search for Business Location on Google or Apple
