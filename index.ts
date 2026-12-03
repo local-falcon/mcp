@@ -9,7 +9,7 @@ import express, { Application, Request, Response, RequestHandler } from "express
 import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { v4 as uuidv4 } from "uuid";
-import { getServer } from "./server.js";
+import { getServer, VERSION } from "./server.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 // Bounded replacement for the SDK's example InMemoryEventStore, which has no
@@ -31,6 +31,12 @@ import {
   type RequestSource,
 } from "./requestSource.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+// MCP Analytics recorder: every hook below is a no-op unless MCPA_DATABASE_URL is set.
+import { recorder, startRecorderFromEnv } from "./telemetry/recorder.js";
+import { runWithTrace, currentTrace } from "./telemetry/trace.js";
+import { recordTransport, requestTrace } from "./telemetry/wrap.js";
+import { fingerprint, bearerToken } from "./telemetry/fingerprint.js";
+import type { EndReason } from "./telemetry/schema.js";
 
 // Augment Express Request to include auth info set by our bearer auth middleware
 declare module "express" {
@@ -257,7 +263,7 @@ async function restoreSessionTransport(
     console.log(`[Transport] HTTP transport onclose triggered, sessionId: ${sid || 'undefined'}`);
     if (sid && sessionManager.getTransport(sid)) {
       console.log(`[Transport] HTTP transport closed for session ${sid}, removing from session manager`);
-      sessionManager.remove(sid);
+      sessionManager.remove(sid, "closed");
     } else {
       console.log(`[Transport] HTTP transport onclose: session ${sid} not found in manager (already removed or not yet added)`);
     }
@@ -265,6 +271,7 @@ async function restoreSessionTransport(
 
   // Connect transport to MCP server
   const server = getServer(sessionManager.getSessionMap());
+  recordTransport(transport);
   await server.connect(transport);
   // Another authenticated request can discover ChatGPT while recovery awaits
   // API validation/connection. Do not resurrect the superseded normal registry.
@@ -290,6 +297,7 @@ async function restoreSessionTransport(
     transport
   );
 
+  recorder.sessionRecovered(newSessionId);
   console.warn(`[Session] Auto-recovered session for apiKey: "${apiKeyPrefix}" → new session: ${newSessionId}`);
 
   // Set the new session ID in the response header so the client can use it going forward
@@ -362,6 +370,8 @@ const reportHeapPressure = (sessionCount: number): void => {
 
 // Session Management
 export class SessionManager {
+  /** Set on SIGTERM/SIGINT so sessions closed by cleanup() are recorded as "shutdown". */
+  shuttingDown = false;
   readonly recovering = new Map<string, Promise<StreamableHTTPServerTransport | null>>();
   private sessions = new Map<string, SessionData>();
   private transports = new Map<string, Transport>();
@@ -394,6 +404,20 @@ export class SessionManager {
     this.retired.delete(sessionId);
     this.sessions.set(sessionId, sessionData);
     if (transport) this.transports.set(sessionId, transport);
+
+    if (recorder.active) {
+      const trace = currentTrace();
+      recorder.sessionStarted({
+        id: sessionId,
+        transport: transport instanceof SSEServerTransport ? "sse" : "http",
+        keyFp: fingerprint(data.apiKey),
+        requestSource: data.requestSource?.value,
+        profile: data.profile,
+        ip: trace?.ip,
+        userAgent: trace?.userAgent,
+        keyInUrl: trace?.keyInUrl,
+      });
+    }
   }
 
   /**
@@ -418,11 +442,12 @@ export class SessionManager {
           `session ${sessionId} (idle ${Math.round(idleMs / 1000)}s). ` +
           `Raise MAX_SESSIONS if this is steady state rather than churn.`
       );
-      this.remove(sessionId);
+      recorder.event("evicted", sessionId, { idleMs, sessions: this.sessions.size, limit: MAX_SESSIONS });
+      this.remove(sessionId, "evicted");
     }
   }
 
-  remove(sessionId: string): void {
+  remove(sessionId: string, reason: EndReason = "closed"): void {
     console.log(`[Session] remove() called for session ${sessionId}`);
     const session = this.sessions.get(sessionId);
 
@@ -464,6 +489,7 @@ export class SessionManager {
     }
     while (this.retired.size > MAX_SESSIONS * 5) this.retired.delete(this.retired.keys().next().value!);
     this.sessions.delete(sessionId);
+    recorder.sessionEnded(sessionId, this.shuttingDown ? "shutdown" : reason);
     this.closeAndForgetTransport(sessionId);
     console.log(`[Session] Session ${sessionId} removed from manager`);
   }
@@ -551,7 +577,7 @@ export class SessionManager {
         const inactiveMin = Math.round((now - session.lastActivity) / 1000 / 60);
         console.log(`[Session] Session ${sessionId} inactive for ${inactiveMin}m, removing`);
         // remove() closes the transport itself.
-        this.remove(sessionId);
+        this.remove(sessionId, "idle");
       }
       autoRecoveryLimiter.prune();
       reportHeapPressure(this.sessions.size);
@@ -566,6 +592,7 @@ export class SessionManager {
   }
 
   async cleanup(): Promise<void> {
+    this.shuttingDown = true;
     this.stopInactivityChecker();
     console.log("Cleaning up sessions...");
 
@@ -584,6 +611,8 @@ export class SessionManager {
         console.error(`Failed to close transport for session ${sessionId}:`, error);
       }
     }
+    // Recording only: sessions still open here end with the process.
+    for (const sessionId of this.sessions.keys()) recorder.sessionEnded(sessionId, "shutdown");
     this.sessions.clear();
     this.transports.clear();
     this.retired.clear();
@@ -624,7 +653,9 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
     // Pre-auth attribution is request-local only. Persist it only after
     // bearer authentication and credential ownership checks.
     const resolved = deriveRequestSource({ headers: req.headers, body: req.body });
-    runWithRequestSource(resolved, () => next());
+    // Recording only: a trace per request (separate from the attribution
+    // above), plus HTTP status counts and 404/429 events at response finish.
+    runWithRequestSource(resolved, () => (recorder.active ? runWithTrace(() => next(), requestTrace(req, _res)) : next()));
   });
 
   // HTTP rate limiting for auth endpoints — stricter than MCP endpoints.
@@ -680,6 +711,7 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
         heapUsedPctOfLimit: Number(((heapUsed / heap_size_limit) * 100).toFixed(1)),
       },
       bufferedEvents: sessionManager.getBufferedEventCount(),
+      recorder: recorder.stats(),
     });
   });
 
@@ -895,11 +927,17 @@ const bearerAuthMiddleware: RequestHandler = (async (req: Request, res: Response
     }
 
     req.auth = authInfo;
+    if (recorder.active) recorder.apiKeySeen(fingerprint(token));
     next();
   } catch (error: any) {
     const errCode = error?.code || "invalid_token";
     const errMsg = error?.message || "Unauthorized";
     const status = error?.status || 401;
+    if (recorder.active) {
+      recorder.event("auth_failed", req.headers["mcp-session-id"] as string | undefined, {
+        status, code: errCode, path: req.path, keyFp: fingerprint(bearerToken(req.headers.authorization)),
+      });
+    }
 
     // Transient errors (503) should NOT trigger re-authentication.
     // Return Retry-After so the client knows to retry the same request,
@@ -966,7 +1004,7 @@ const setupSSERoutes = (app: Application, sessionManager: SessionManager): void 
 
       transport.onclose = () => {
         console.log(`[Transport] SSE transport onclose triggered for session ${activeSessionId}`);
-        sessionManager.remove(activeSessionId);
+        sessionManager.remove(activeSessionId, "closed");
       };
 
       await transport.start();
@@ -975,7 +1013,7 @@ const setupSSERoutes = (app: Application, sessionManager: SessionManager): void 
       console.error("Error establishing SSE stream:", error);
       // The session was registered before server.connect(); if connect threw,
       // drop it rather than leaving a dead entry for the sweep to find.
-      if (sessionId) sessionManager.remove(sessionId);
+      if (sessionId) sessionManager.remove(sessionId, "closed");
       if (!res.headersSent) {
         res.status(500).json({ error: "Error establishing SSE stream" });
       }
@@ -1008,6 +1046,7 @@ const setupSSERoutes = (app: Application, sessionManager: SessionManager): void 
           return;
         }
         session.profile = getMcpProfile(session.requestSource!.value);
+        recordTransport(transport);
         session.serverReady = getServer(sessionManager.getSessionMap(), session.requestSource!.value).connect(transport);
       }
       await session.serverReady;
@@ -1093,7 +1132,7 @@ const requireSessionOwnership = (sessionManager: SessionManager): RequestHandler
       if (session && sessionId) {
         session.requestSource = source;
         session.requiresInitialize = true;
-        sessionManager.remove(sessionId);
+        sessionManager.remove(sessionId, "closed");
       } else if (retired) {
         retired.requestSource = source;
         retired.requiresInitialize = true;
@@ -1115,14 +1154,15 @@ const setupHTTPRoutes = (app: Application, sessionManager: SessionManager): void
     // megabyte-class, pretty-printing roughly doubles them, and console.log to
     // a pipe queues unbounded on the heap under log backpressure.
     if (DEBUG_PAYLOAD_LOGGING) {
-      console.log(`MCP Request received: ${req.method} ${req.url}`, { body: req.body });
+      console.log(`MCP Request received: ${req.method} ${req.path}`, { body: req.body });
       const originalJson = res.json;
       res.json = function (body) {
         console.log(`MCP Response being sent:`, JSON.stringify(body, null, 2));
         return originalJson.call(this, body);
       };
     } else {
-      console.log(`MCP Request received: ${req.method} ${req.url} (method: ${req.body?.method ?? "n/a"})`);
+      // req.path, not req.url: the query string can carry ?local_falcon_api_key=, which must not reach the logs.
+      console.log(`MCP Request received: ${req.method} ${req.path} (method: ${req.body?.method ?? "n/a"})`);
     }
 
     try {
@@ -1166,13 +1206,14 @@ const setupHTTPRoutes = (app: Application, sessionManager: SessionManager): void
           console.log(`[Transport] HTTP transport onclose triggered, sessionId: ${sid || 'undefined'}`);
           if (sid && sessionManager.getTransport(sid)) {
             console.log(`[Transport] HTTP transport closed for session ${sid}, removing from session manager`);
-            sessionManager.remove(sid);
+            sessionManager.remove(sid, "closed");
           } else {
             console.log(`[Transport] HTTP transport onclose: session ${sid} not found in manager (already removed or not yet added)`);
           }
         };
 
         console.log(`Connecting HTTP transport to MCP server...`);
+        recordTransport(transport);
         await getServer(sessionManager.getSessionMap()).connect(transport);
         console.log(`HTTP Transport connected to MCP server successfully`);
 
@@ -1223,7 +1264,7 @@ const setupHTTPRoutes = (app: Application, sessionManager: SessionManager): void
 
   // Handle GET requests for server-to-client notifications via HTTP SSE
   const mcpGetHandler: AsyncRequestHandler = async (req, res) => {
-    console.log(`MCP GET Request received: ${req.method} ${req.url}`);
+    console.log(`MCP GET Request received: ${req.method} ${req.path}`);
     
     try {
       const sessionId = req.headers['mcp-session-id'] as string | undefined;
@@ -1288,7 +1329,7 @@ const setupHTTPRoutes = (app: Application, sessionManager: SessionManager): void
 
   // Handle DELETE requests for session termination
   const mcpDeleteHandler: AsyncRequestHandler = async (req, res) => {
-    console.log(`MCP DELETE Request received: ${req.method} ${req.url}`);
+    console.log(`MCP DELETE Request received: ${req.method} ${req.path}`);
     try {
       const sessionId = req.headers['mcp-session-id'] as string | undefined;
       if (!sessionId || !sessionManager.getTransport(sessionId)) {
@@ -1319,7 +1360,7 @@ const setupHTTPRoutes = (app: Application, sessionManager: SessionManager): void
       // idempotent, so calling it here covers that case.
       if (sessionManager.getTransport(sessionId) || sessionManager.getSession(sessionId)) {
         console.log(`[Session] Ensuring session ${sessionId} is removed after DELETE`);
-        sessionManager.remove(sessionId);
+        sessionManager.remove(sessionId, "closed");
       }
     } catch (error) {
       console.error('Error handling HTTP DELETE request:', error);
@@ -1406,6 +1447,12 @@ const startUnifiedServer = (app: Application, sessionManager: SessionManager, mo
   const port = parseInt(process.env.PORT ?? "8000", 10);
   sessionManager.startInactivityChecker();
 
+  // MCP Analytics: off unless MCPA_DATABASE_URL and MCPA_FP_SALT are set.
+  // Not awaited: the listener never waits on the recorder or its database.
+  void startRecorderFromEnv(VERSION).then((started) =>
+    started?.startHealth(() => ({ sessions: sessionManager.getSessionCount(), sessionLimit: MAX_SESSIONS }))
+  );
+
   if (!hasCanonicalBaseUrl()) {
     console.warn(
       "[BaseUrl] WARNING: PUBLIC_BASE_URL is not set. OAuth discovery metadata " +
@@ -1431,7 +1478,10 @@ const startUnifiedServer = (app: Application, sessionManager: SessionManager, mo
 
   process.on("SIGINT", async () => {
     console.log("Shutting down unified server...");
+    sessionManager.shuttingDown = true;
     await sessionManager.cleanup();
+    // After cleanup, so the "shutdown" ends it produces are written too.
+    await recorder.flush(5000);
     server.close(() => {
       console.log("Unified server shutdown complete");
       process.exit(0);
@@ -1440,7 +1490,10 @@ const startUnifiedServer = (app: Application, sessionManager: SessionManager, mo
 
   process.on("SIGTERM", async () => {
     console.log("Received SIGTERM, shutting down unified server...");
+    sessionManager.shuttingDown = true;
     await sessionManager.cleanup();
+    // After cleanup, so the "shutdown" ends it produces are written too.
+    await recorder.flush(5000);
     server.close(() => {
       console.log("Unified server shutdown complete");
       process.exit(0);

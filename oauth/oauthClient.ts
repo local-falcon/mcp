@@ -6,6 +6,9 @@
 import crypto from "crypto";
 import { OAUTH_CONFIG } from "./config.js";
 import type { OAuthTokenResponse, OAuthErrorResponse } from "./types.js";
+// Records method, path, status and timing of these calls (never their bodies,
+// which carry codes, tokens and the client secret) when MCP Analytics is on.
+import { recordedFetch } from "../telemetry/wrap.js";
 
 /**
  * Generate a cryptographically secure random state string
@@ -95,7 +98,7 @@ export async function exchangeCodeForToken(
     client_secret: OAUTH_CONFIG.clientSecret ? "[SET]" : "[MISSING]",
   });
 
-  const response = await fetch(OAUTH_CONFIG.tokenUrl, {
+  const response = await recordedFetch(OAUTH_CONFIG.tokenUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -164,7 +167,7 @@ export async function revokeToken(token: string): Promise<void> {
 
   try {
     console.log("[OAuth] Sending revocation request to:", OAUTH_CONFIG.revocationUrl);
-    const response = await fetch(OAUTH_CONFIG.revocationUrl, {
+    const response = await recordedFetch(OAUTH_CONFIG.revocationUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -208,7 +211,7 @@ export async function refreshAccessToken(
     client_secret: OAUTH_CONFIG.clientSecret,
   });
 
-  const response = await fetch(OAUTH_CONFIG.tokenUrl, {
+  const response = await recordedFetch(OAUTH_CONFIG.tokenUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",

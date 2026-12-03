@@ -30,6 +30,8 @@ import {
   revokeRefreshTokensForApiKey,
   reportRefreshTokenSecret,
 } from "./refreshToken.js";
+// One `oauth` event per request when MCP Analytics is on; secrets are fingerprinted.
+import { recordOAuthRoute } from "../telemetry/wrap.js";
 
 // Refresh tokens are stateless and sealed (see refreshToken.ts): they survive
 // restarts and are issued per client, so one client logging in or refreshing
@@ -703,7 +705,7 @@ export function setupOAuthRoutes(app: Application): void {
   reportRefreshTokenSecret();
 
   // Authorization endpoint - initiates OAuth flow (PKCE required)
-  app.get("/oauth/authorize", (req, res) => {
+  app.get("/oauth/authorize", recordOAuthRoute("authorize"), (req, res) => {
     handleAuthorize(req, res).catch((err) => {
       console.error("[OAuth] Unhandled error in authorize:", err);
       res.status(500).json({ error: "Internal server error" });
@@ -711,7 +713,7 @@ export function setupOAuthRoutes(app: Application): void {
   });
 
   // Token endpoint - exchanges code for access token (code_verifier required)
-  app.post("/oauth/token", (req, res) => {
+  app.post("/oauth/token", recordOAuthRoute("token"), (req, res) => {
     handleTokenExchange(req, res).catch((err) => {
       console.error("[OAuth] Unhandled error in token exchange:", err);
       res.status(500).json({ error: "server_error", error_description: "Internal server error" });
@@ -719,7 +721,7 @@ export function setupOAuthRoutes(app: Application): void {
   });
 
   // Callback endpoint - handles OAuth response (browser redirect)
-  app.get("/oauth/callback", (req, res) => {
+  app.get("/oauth/callback", recordOAuthRoute("callback"), (req, res) => {
     handleCallback(req, res).catch((err) => {
       console.error("[OAuth] Unhandled error in callback:", err);
       res.status(500).json({ error: "Internal server error" });
@@ -727,7 +729,7 @@ export function setupOAuthRoutes(app: Application): void {
   });
 
   // Revocation endpoint - revokes access tokens (RFC 7009)
-  app.post("/oauth/revoke", (req, res) => {
+  app.post("/oauth/revoke", recordOAuthRoute("revoke"), (req, res) => {
     handleRevoke(req, res).catch((err) => {
       console.error("[OAuth] Unhandled error in revoke:", err);
       res.status(200).json({ revoked: true }); // Per RFC 7009, always return 200

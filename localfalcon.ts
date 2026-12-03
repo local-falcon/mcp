@@ -4,6 +4,13 @@ import { AbortController } from "abort-controller";
 // Attribution for outgoing API calls — resolved per inbound MCP request and
 // carried in async-local storage, so it needs no parameter threading here.
 import { REQUEST_SOURCE_PARAM, getRequestSource } from "./requestSource.js";
+// MCP Analytics recorder hooks: no-ops unless recording is on. See telemetry/.
+import { recorder } from "./telemetry/recorder.js";
+import { noteQueueWait as noteTraceQueueWait, withAttempt } from "./telemetry/trace.js";
+import { attachResponseBody, endApiCall, failApiCall, startApiCall } from "./telemetry/wrap.js";
+
+/** Records this API call's rate-limiter wait (recording only). Call from the API function itself. */
+const noteQueueWait = (waitMs: number): void => noteTraceQueueWait(waitMs, recorder.active);
 
 export interface LocalFalconLocation {
   place_id: string;
@@ -296,12 +303,18 @@ async function fetchWithTimeout(url: string, options = {}, timeoutMs = DEFAULT_T
     controller.abort();
   }, timeoutMs);
 
+  // Recording only: method, path, status, timing and errors. The body is
+  // left untouched here; safeParseJson attaches it after reading it as before.
+  const call = recorder.active ? startApiCall(target, options) : undefined;
+
   try {
     const response = await fetch(target, { ...options, signal });
     clearTimeout(timeout);
+    endApiCall(call, response as any);
     return response;
   } catch (error) {
     clearTimeout(timeout);
+    failApiCall(call, error, timeoutMs);
     if ((error as Error).name === 'AbortError') {
       throw new Error(`Request timed out after ${timeoutMs}ms`);
     }
@@ -451,7 +464,14 @@ class RateLimiter {
     this.requestTimestamps = [];
   }
 
-  async waitForAvailableSlot(): Promise<void> {
+  /** Waits for a slot; resolves with how long it waited, in ms. */
+  async waitForAvailableSlot(): Promise<number> {
+    const started = Date.now();
+    await this.waitForSlot();
+    return Date.now() - started;
+  }
+
+  private async waitForSlot(): Promise<void> {
     const now = Date.now();
     // Remove timestamps older than the time window
     this.requestTimestamps = this.requestTimestamps.filter(
@@ -465,7 +485,7 @@ class RateLimiter {
 
       if (delay > 0) {
         await new Promise(resolve => setTimeout(resolve, delay));
-        return this.waitForAvailableSlot(); // Recursively check again
+        return this.waitForSlot(); // Recursively check again
       }
     }
 
@@ -492,7 +512,8 @@ async function withRetry(fn: () => Promise<any>, maxRetries = MAX_RETRIES, initi
 
   while (true) {
     try {
-      return await fn();
+      // Each attempt carries its own attempt number for the recorder.
+      return await withAttempt(retries + 1, fn, recorder.active);
     } catch (error) {
       retries++;
       if (retries > maxRetries || !isRetryableError(error as Error)) {
@@ -513,6 +534,7 @@ async function withRetry(fn: () => Promise<any>, maxRetries = MAX_RETRIES, initi
  */
 async function safeParseJson(response: any) {
   const raw = await (response as Response).text();
+  attachResponseBody(response, raw);
   let parsed: any;
   try {
     parsed = JSON.parse(raw);
@@ -547,7 +569,7 @@ export async function fetchLocalFalconReports(apiKey: string, limit?: string, ne
   // Auto-prefix fieldmask with reports.* wildcard syntax for the list endpoint
   if (fieldmask) form.append("fieldmask", prefixFieldmaskForList(fieldmask, 'reports'));
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/reports/`, {
@@ -600,7 +622,7 @@ export async function fetchLocalFalconTrendReports(apiKey: string, limit?: strin
   // Auto-prefix fieldmask with reports.* wildcard syntax for the list endpoint
   if (fieldmask) form.append("fieldmask", prefixFieldmaskForList(fieldmask, 'reports'));
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/trend-reports/`, {
@@ -655,7 +677,7 @@ export async function fetchLocalFalconAutoScans(apiKey: string, nextToken?: stri
   if (platform) form.append("platform", platform);
   if (fieldmask) form.append("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/autoscans/`, {
@@ -693,7 +715,7 @@ export async function fetchLocalFalconLocationReports(apiKey: string, limit?: st
   // Auto-prefix fieldmask with reports.* wildcard syntax for the list endpoint
   if (fieldmask) form.append("fieldmask", prefixFieldmaskForList(fieldmask, 'reports'));
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/location-reports/`, {
@@ -761,7 +783,7 @@ export async function fetchAllLocalFalconLocations(apiKey: string, query?: strin
   if (nextToken) form.append("next_token", nextToken);
   if (gbpLinked) form.append("gbp_linked", "true");
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/locations/`, {
@@ -798,7 +820,7 @@ export async function fetchLocalFalconLocationGroups(apiKey: string, limit?: str
   // Auto-prefix fieldmask with groups.* wildcard syntax for the list endpoint
   if (fieldmask) form.append("fieldmask", prefixFieldmaskForList(fieldmask, 'groups'));
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/location-groups/`, {
@@ -858,7 +880,7 @@ export async function fetchLocalFalconLocationReport(apiKey: string, reportKey: 
   const url = new URL(`${API_BASE}/location-reports/${reportKey}`);
   if (fieldmask) url.searchParams.set("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -890,7 +912,7 @@ export async function fetchLocalFalconReport(apiKey: string, reportKey: string, 
   const url = new URL(`${API_BASE}/reports/${cleanReportKey}`);
   if (fieldmask) url.searchParams.set("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -958,7 +980,7 @@ export async function fetchLocalFalconTrendReport(apiKey: string, reportKey: str
   // which drops top-level fields like report_key, last_date, keyword, location.
   if (fieldmask) url.searchParams.set("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1062,7 +1084,7 @@ export async function fetchLocalFalconKeywordReports(apiKey: string, limit?: str
   // Auto-prefix fieldmask with reports.* wildcard syntax for the list endpoint
   if (fieldmask) form.append("fieldmask", prefixFieldmaskForList(fieldmask, 'reports'));
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/keyword-reports/`, {
@@ -1115,7 +1137,7 @@ export async function fetchLocalFalconKeywordReport(apiKey: string, reportKey: s
   const url = new URL(`${API_BASE}/keyword-reports/${cleanReportKey}`);
   if (fieldmask) url.searchParams.set("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1151,7 +1173,7 @@ export async function fetchLocalFalconGrid(apiKey: string, lat?: string, lng?: s
   if (radius) url.searchParams.set("radius", radius.toString());
   if (measurement) url.searchParams.set("measurement", measurement);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1184,7 +1206,7 @@ export async function fetchLocalFalconGoogleBusinessLocations(apiKey: string, ne
   if (near) url.searchParams.set("near", near);
   if (fieldmask) url.searchParams.set("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1217,7 +1239,7 @@ export async function fetchLocalFalconRankingAtCoordinate(apiKey: string, lat: s
   url.searchParams.set("keyword", keyword);
   url.searchParams.set("zoom", zoom);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1250,7 +1272,7 @@ export async function fetchLocalFalconKeywordAtCoordinate(apiKey: string, lat: s
   url.searchParams.set("keyword", keyword);
   url.searchParams.set("zoom", zoom.toString());
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1308,7 +1330,7 @@ export async function fetchLocalFalconFullGridSearch(
   const isEager = platform != "google"
   formData.append("eager", isEager.toString())
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url, {
@@ -1371,7 +1393,7 @@ export async function fetchLocalFalconCompetitorReports(apiKey: string, limit?: 
   // Auto-prefix fieldmask with reports.* wildcard syntax for the list endpoint
   if (fieldmask) form.append("fieldmask", prefixFieldmaskForList(fieldmask, 'reports'));
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/competitor-reports/`, {
@@ -1432,7 +1454,7 @@ export async function fetchLocalFalconCompetitorReport(apiKey: string, reportKey
   const url = new URL(`${API_BASE}/competitor-reports/${cleanReportKey}`);
   if (fieldmask) url.searchParams.set("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1494,7 +1516,7 @@ export async function fetchLocalFalconCampaignReports(apiKey: string, limit?: st
   // Auto-prefix fieldmask with reports.* wildcard syntax for the list endpoint
   if (fieldmask) form.append("fieldmask", prefixFieldmaskForList(fieldmask, 'reports'));
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/campaigns/`, {
@@ -1552,7 +1574,7 @@ export async function fetchLocalFalconCampaignReport(apiKey: string, reportKey: 
   if (runDate) url.searchParams.set("run", runDate);
   if (fieldmask) url.searchParams.set("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1586,7 +1608,7 @@ export async function fetchLocalFalconGuardReports(apiKey: string, limit?: strin
   if (nextToken) form.append("next_token", nextToken);
   // Auto-prefix fieldmask with reports.* wildcard syntax for the list endpoint
   if (fieldmask) form.append("fieldmask", prefixFieldmaskForList(fieldmask, 'reports'));
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(`${API_BASE}/guard/`, {
@@ -1629,7 +1651,7 @@ export async function fetchLocalFalconGuardReport(apiKey: string, placeId: strin
   if (endDate) url.searchParams.set("end_date", endDate);
   if (fieldmask) url.searchParams.set("fieldmask", fieldmask);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -1722,7 +1744,7 @@ export async function runLocalFalconScan(
 ): Promise<any> {
   try {
     // Wait for rate limiter before making the request
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('place_id', placeId);
     form.append('keyword', keyword);
@@ -1803,7 +1825,7 @@ export async function searchForLocalFalconBusinessLocation(
 ): Promise<any> {
   try {
     // Wait for rate limiter before making the request
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('term', term);
     form.append('platform', platform);
@@ -1853,7 +1875,7 @@ export async function saveLocalFalconBusinessLocationToAccount(
   lng?: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('platform', platform);
     form.append('place_id', placeId);
@@ -1899,7 +1921,7 @@ export async function fetchLocalFalconAccountInfo(
   fieldmask?: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     if (returnField) form.append('return', returnField);
     if (fieldmask) form.append('fieldmask', fieldmask);
@@ -1933,7 +1955,7 @@ export async function addLocationsToFalconGuard(
   placeIds: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('place_id', placeIds);
 
@@ -1975,7 +1997,7 @@ export async function pauseFalconGuardProtection(
   placeId?: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     if (guardKey) form.append('guard_key', guardKey);
     if (placeId) form.append('place_id', placeId);
@@ -2018,7 +2040,7 @@ export async function resumeFalconGuardProtection(
   placeId?: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     if (guardKey) form.append('guard_key', guardKey);
     if (placeId) form.append('place_id', placeId);
@@ -2061,7 +2083,7 @@ export async function removeFalconGuardProtection(
   placeId?: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     if (guardKey) form.append('guard_key', guardKey);
     if (placeId) form.append('place_id', placeId);
@@ -2123,7 +2145,7 @@ export async function createLocalFalconCampaign(
   }
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('name', params.name);
     // Singular on create; the update endpoint reads `platforms`.
@@ -2204,7 +2226,7 @@ export async function updateLocalFalconCampaign(
   }
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('campaign_key', params.campaignKey);
     form.append('action', params.action);
@@ -2264,7 +2286,7 @@ export async function runLocalFalconCampaign(
   campaignKey: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('campaign_key', campaignKey);
 
@@ -2322,7 +2344,7 @@ export async function pauseLocalFalconCampaign(
   campaignKey: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('campaign_key', campaignKey);
 
@@ -2366,7 +2388,7 @@ export async function resumeLocalFalconCampaign(
   startTime?: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('campaign_key', campaignKey);
     if (startDate) form.append('start_date', startDate);
@@ -2408,7 +2430,7 @@ export async function reactivateLocalFalconCampaign(
   campaignKey: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('campaign_key', campaignKey);
 
@@ -2457,7 +2479,7 @@ export async function fetchLocalFalconReviewsAnalysisReports(
   fieldmask?: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     if (reviewsKey) form.append('reviews_key', reviewsKey);
     if (placeId) form.append('place_id', placeId);
@@ -2503,7 +2525,7 @@ export async function fetchLocalFalconReviewsAnalysisReport(
   fieldmask?: string
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
     const form = new FormData();
     form.append('report_key', reportKey);
     if (fieldmask) form.append('fieldmask', fieldmask);
@@ -2556,7 +2578,7 @@ export async function searchLocalFalconKnowledgeBase(
   if (limit) url.searchParams.set("limit", limit);
   if (nextToken) url.searchParams.set("next_token", nextToken);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -2585,7 +2607,7 @@ export async function getLocalFalconKnowledgeBaseArticle(
 ): Promise<any> {
   const url = new URL(`${API_BASE_V2}/knowledge-base/${articleId}`);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -2647,7 +2669,7 @@ export async function submitLocalFalconFeedback(
     appendFormValue(form, key, value);
   }
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   const res = await fetchWithTimeout(
     `${API_BASE_V2}/feedback/submit/`,
@@ -2680,7 +2702,7 @@ export async function listLocalFalconFeedback(
   if (limit) url.searchParams.set("limit", limit);
   if (nextToken) url.searchParams.set("next_token", nextToken);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -2707,7 +2729,7 @@ export async function getLocalFalconFeedback(
 ): Promise<any> {
   const url = new URL(`${API_BASE_V2}/feedback/${encodeURIComponent(feedbackKey)}/`);
 
-  await rateLimiter.waitForAvailableSlot();
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
   return withRetry(async () => {
     const res = await fetchWithTimeout(url.toString(), {
@@ -2808,7 +2830,7 @@ async function gbpRequest(
   timeoutMs: number = DEFAULT_TIMEOUT_MS
 ): Promise<any> {
   try {
-    await rateLimiter.waitForAvailableSlot();
+    noteQueueWait(await rateLimiter.waitForAvailableSlot());
 
     const form = new FormData();
     for (const [key, value] of Object.entries(params)) {
