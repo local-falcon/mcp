@@ -362,6 +362,71 @@ test("legacy SSE waits for authenticated initialize attribution before registeri
   }
 });
 
+describe("session memory", () => {
+  test("tool input schemas are shared per profile and localFiles, never across them", () => {
+    const build = (source: string, options?: { localFiles?: boolean }) =>
+      runWithRequestSource({ value: source, tier: 4 }, () => getServer(new Map(), undefined, options));
+    const shape = (server: ReturnType<typeof getServer>, tool: string) => (server as any)._registeredTools[tool].inputSchema.shape as Record<string, unknown>;
+    const firstField = (server: ReturnType<typeof getServer>, tool: string) => Object.values(shape(server, tool))[0];
+
+    const [normalA, normalB, chatgpt, local] = [build("claude"), build("claude"), build("chatgpt"), build("claude", { localFiles: true })];
+    for (const tool of ["listLocalFalconScanReports", "getLocalFalconReport", "submitLocalFalconFeedback"]) {
+      expect(firstField(normalA, tool)).toBeDefined();
+      expect(firstField(normalB, tool)).toBe(firstField(normalA, tool));
+      expect(firstField(chatgpt, tool)).not.toBe(firstField(normalA, tool));
+    }
+    // localFiles changes the feedback schema, so it must not reuse the remote one.
+    expect(shape(local, "submitLocalFalconFeedback")).toHaveProperty("screenshotPaths");
+    expect(shape(normalB, "submitLocalFalconFeedback")).not.toHaveProperty("screenshotPaths");
+    expect(shape(chatgpt, "submitLocalFalconFeedback")).not.toHaveProperty("screenshotPaths");
+  });
+
+  test("a removed session's transport is detached only after its close chain has run", async () => {
+    const { SessionManager } = await import("./index");
+    const manager = new SessionManager();
+    let oncloseRan = false;
+    const transport: any = {
+      onclose: () => { oncloseRan = true; },
+      onmessage: () => {},
+      onerror: () => {},
+      // Like the Streamable HTTP transport: onclose fires after an await.
+      async close() { await Promise.resolve(); this.onclose?.(); },
+    };
+    manager.add("detach-fixture", { apiKey: "detach-fixture-key" }, transport);
+    manager.remove("detach-fixture");
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(oncloseRan).toBe(true);
+    expect(transport.onclose).toBeUndefined();
+    expect(transport.onmessage).toBeUndefined();
+    expect(transport.onerror).toBeUndefined();
+    await manager.cleanup();
+  });
+
+  test("a legacy SSE session is removed as soon as its client disconnects", async () => {
+    const { SessionManager, createUnifiedServer } = await import("./index");
+    const manager = new SessionManager();
+    const listener = createUnifiedServer(manager, ["sse"]).listen(0, "127.0.0.1");
+    await new Promise<void>(resolve => listener.once("listening", resolve));
+    const base = `http://127.0.0.1:${(listener.address() as any).port}`;
+    const controller = new AbortController();
+    try {
+      const stream = await fetch(base + "/sse", { headers: { authorization: "Bearer sse-disconnect-fixture" }, signal: controller.signal });
+      const endpoint = new TextDecoder().decode((await stream.body!.getReader().read()).value).match(/data: (.+)/)![1].trim();
+      const sid = new URL(endpoint, base).searchParams.get("sessionId")!;
+      expect(manager.getSession(sid)).toBeDefined();
+      controller.abort();
+      for (let i = 0; i < 100 && manager.getSession(sid); i++) await new Promise(resolve => setTimeout(resolve, 20));
+      expect(manager.getSession(sid)).toBeUndefined();
+      expect(manager.getTransport(sid)).toBeUndefined();
+    } finally {
+      controller.abort();
+      await manager.cleanup();
+      listener.closeAllConnections();
+      await new Promise<void>(resolve => listener.close(() => resolve()));
+    }
+  });
+});
+
 describe("pending Scan Report resource", () => {
   test("HTTP 202 preserves warnings and report identity for tool and resource", async () => {
     const client = await connect("chatgpt");

@@ -86,7 +86,10 @@ interface SessionData {
 // tools with their Zod schemas and descriptions per session, measured at
 // ~1.28 MB retained. The SDK forbids sharing one instance — Protocol.connect()
 // throws "Already connected to a transport… use a separate Protocol instance
-// per connection" — so the only lever is how many sessions are resident.
+// per connection" — so the main lever is how many sessions are resident.
+// That figure pre-dates sharing the tools' Zod schemas across sessions
+// (sharedSchema in server.ts), which removes most of it; re-measure before
+// relying on it to size MAX_SESSIONS.
 //
 // Session creation is otherwise unbounded: a client re-initializing gets a
 // fresh session ID each time and abandons the previous one, and auto-recovery
@@ -368,6 +371,30 @@ const reportHeapPressure = (sessionCount: number): void => {
   );
 };
 
+/**
+ * Sever the transport -> Protocol (McpServer) edges once a transport is closed.
+ *
+ * Protocol.connect() installs onclose/onmessage/onerror closures that capture the
+ * Server, which owns the McpServer and its tool registrations. Under Bun, when a
+ * legacy SSE client disconnects, the runtime never emits 'close' on the
+ * ServerResponse and keeps that response referenced; the SDK's 'close' listener
+ * on it references the transport, so every disconnected SSE session pinned a
+ * whole McpServer. After this, whatever still holds a dead transport can no
+ * longer reach the server.
+ *
+ * Runs only after close() has settled, so the transport's own onclose chain
+ * (session removal, Protocol._onclose) has already run.
+ */
+const detachTransport = (transport: Transport, closing?: Promise<void> | void): void => {
+  const clear = () => {
+    const t = transport as { onclose?: unknown; onmessage?: unknown; onerror?: unknown };
+    t.onclose = undefined;
+    t.onmessage = undefined;
+    t.onerror = undefined;
+  };
+  Promise.resolve(closing).then(clear, clear);
+};
+
 // Session Management
 export class SessionManager {
   /** Set on SIGTERM/SIGINT so sessions closed by cleanup() are recorded as "shutdown". */
@@ -498,17 +525,20 @@ export class SessionManager {
    * Drop a transport from the map and close it.
    *
    * remove() previously only deleted the map entry. Closing matters because the
-   * SDK arms a keep-alive timer per SSE stream and retains the stream controller
-   * and Express response — dropping the reference alone leaves those reachable
-   * until the transport itself is collected. Only the inactivity checker closed
-   * explicitly; every other removal path leaked. Safe to call more than once.
+   * SDK arms a keep-alive timer per Streamable HTTP SSE stream and retains the
+   * stream controller and Express response — dropping the reference alone leaves
+   * those reachable until the transport itself is collected. Only the inactivity
+   * checker closed explicitly; every other removal path leaked. The closed
+   * transport is then detached from its server (see detachTransport). Safe to
+   * call more than once.
    */
   private closeAndForgetTransport(sessionId: string): void {
     const transport = this.transports.get(sessionId);
     this.transports.delete(sessionId);
     if (!transport) return;
+    let closing: Promise<void> | void = undefined;
     try {
-      const closing = transport.close();
+      closing = transport.close();
       if (closing && typeof closing.catch === "function") {
         closing.catch((err: unknown) => {
           console.error(`[Session] Failed to close transport for session ${sessionId}:`, err);
@@ -517,6 +547,7 @@ export class SessionManager {
     } catch (err: unknown) {
       console.error(`[Session] Failed to close transport for session ${sessionId}:`, err);
     }
+    detachTransport(transport, closing);
   }
 
   getTransport(sessionId: string): Transport | undefined {
@@ -1006,6 +1037,22 @@ const setupSSERoutes = (app: Application, sessionManager: SessionManager): void 
         console.log(`[Transport] SSE transport onclose triggered for session ${activeSessionId}`);
         sessionManager.remove(activeSessionId, "closed");
       };
+
+      // Bun's node:http does not emit 'close' on the ServerResponse when an SSE
+      // client disconnects (the request and socket do), so the SDK's
+      // res.on('close') never fires and the dead session would sit in the map
+      // until LRU eviction. The socket is dedicated to this stream while it is
+      // open, so close the session with it. The identity check makes this a
+      // no-op on Node, where the SDK's listener has already removed it.
+      const sseTransport = transport;
+      const sseSocket = req.socket;
+      const onSocketClose = () => {
+        if (sessionManager.getTransport(activeSessionId) === sseTransport) {
+          sessionManager.remove(activeSessionId, "closed");
+        }
+      };
+      sseSocket?.once("close", onSocketClose);
+      res.once("finish", () => sseSocket?.removeListener("close", onSocketClose));
 
       await transport.start();
       console.log(`Established SSE stream with session ID: ${sessionId}`);
