@@ -5,7 +5,7 @@
 This is the **Local Falcon MCP Server** (`@local-falcon/mcp`), a Model Context Protocol server that wraps the [Local Falcon API](https://docs.localfalcon.com). It enables AI agents to run geo-grid rank tracking scans, retrieve reports, manage campaigns, monitor Google Business Profiles, and analyze competitive positioning across AI search platforms, Google Maps, and Apple Maps.
 
 **Package:** [`@local-falcon/mcp`](https://www.npmjs.com/package/@local-falcon/mcp) (npm)
-**Version:** 1.4.21
+**Version:** 1.4.22
 **License:** MIT
 **Runtime:** Node.js 18+
 **Language:** TypeScript (strict mode)
@@ -507,6 +507,16 @@ Only the inactivity checker closed explicitly; every other path leaked. Two orph
 also closed: the SSE handler registers the session before `server.connect()` and did not clean up
 if connect threw, and the DELETE handler relied on the SDK's `finally`, which is skipped when its
 own validation rejects the request.
+
+**Legacy SSE disconnects under Bun.** Bun's `node:http` does not emit `close` on the response
+when a `GET /sse` client disconnects, so the SDK never closed the transport, and the runtime kept
+the response (and through its listener the transport and whole `McpServer`) reachable even after
+eviction. Three controls address this: the SSE handler also removes the session on socket
+`close`; `detachTransport()` clears a closed transport's `onclose`/`onmessage`/`onerror` once
+`close()` settles, so a retained transport cannot reach its server; and `sharedSchema()` in
+`server.ts` reuses each tool's Zod input schema across sessions, keyed by profile, `localFiles`
+and tool name. **Never build a tool schema from per-session state** — it would be shared. The
+~1.28 MB per-session figure above pre-dates schema sharing and has not been re-measured here.
 
 **`BoundedEventStore` (`eventStore.ts`)** replaces the SDK's example `InMemoryEventStore`, which
 has no cap, TTL or eviction — its own header says "not for production use" — and whose

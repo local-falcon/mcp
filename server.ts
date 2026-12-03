@@ -132,6 +132,20 @@ export interface ServerOptions {
   localFiles?: boolean;
 }
 
+// Zod 3 binds its methods onto every schema instance, so building each tool's
+// input schema per session dominated a session's retained heap. Schemas are
+// immutable and depend only on the profile and localFiles, so the first instance
+// built for each key is reused by every later session.
+// Do NOT build a tool schema from per-session or per-request state: it would be
+// silently shared with every other session on the same key.
+const sharedSchemas = new Map<string, unknown>();
+function sharedSchema<T>(key: string, schema: T): T {
+  const hit = sharedSchemas.get(key);
+  if (hit !== undefined) return hit as T;
+  sharedSchemas.set(key, schema);
+  return schema;
+}
+
 export const getServer = (sessionMapping: Map<string, { apiKey: string }>, requestSource = getRequestSource(), options: ServerOptions = {}) => {
   const profile = getMcpProfile(requestSource);
   // Recording only: the tool catalog (tools table, tool-list fingerprint) is
@@ -419,6 +433,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
     meta?: Record<string, unknown>,
   ) {
     if (profile === "chatgpt" && CHATGPT_EXCLUDED_TOOLS.has(name)) return;
+    schema = sharedSchema(`${profile}|${options.localFiles === true}|${name}`, schema);
     catalog?.push(catalogEntry(name, description, schema, annotations, meta));
     // Every tool is recorded here, in one place, so a new tool is recorded from its first call.
     const recorded = withRecording(name, annotations, profile, withProfilePolicy(profile, handler));
@@ -434,6 +449,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
     config: { description: string; title: string; inputSchema: S; annotations: ToolAnnotations; _meta: Record<string, unknown> },
     handler: ToolCallback<S>,
   ) {
+    config = { ...config, inputSchema: sharedSchema(`${profile}|${options.localFiles === true}|${name}`, config.inputSchema) };
     catalog?.push(catalogEntry(name, config.description, config.inputSchema, { ...config.annotations, title: config.title }, config._meta));
     return registerAppTool(server, name, config, withRecording(name, config.annotations, profile, withProfilePolicy(profile, handler)));
   }
