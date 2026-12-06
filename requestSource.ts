@@ -203,8 +203,8 @@ function userAgentTokenOf(value: string | undefined): string | undefined {
   return sanitizeRequestSource(value.trim().split(/[\s/]/)[0]);
 }
 
-/** Canonical label for a host, if it belongs to a known platform. */
-function platformForHost(host: string | undefined): string | undefined {
+/** Canonical label for a host, if it belongs to a known platform. Also used by oauth/sourceApp.ts. */
+export function platformForHost(host: string | undefined): string | undefined {
   if (!host) return undefined;
   for (const { label, hosts } of PLATFORMS) {
     if (hosts.some((h) => host === h || host.endsWith(`.${h}`))) return label;
