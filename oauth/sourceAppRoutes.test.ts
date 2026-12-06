@@ -1,0 +1,107 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import express from "express";
+import type { Server } from "http";
+import { setupOAuthRoutes } from "./routes";
+import { resetBaseUrlCache } from "./baseUrl";
+
+// Route-level check: the real /oauth/authorize and /oauth/token handlers pass
+// the AI app's label to Local Falcon. The upstream token endpoint is faked by
+// swapping globalThis.fetch for the duration of the token test only.
+
+let server: Server;
+let base = "";
+const savedBaseUrl = process.env.PUBLIC_BASE_URL;
+
+beforeAll(async () => {
+  process.env.PUBLIC_BASE_URL = "https://mcp.localfalcon.com";
+  resetBaseUrlCache();
+  const app = express();
+  app.use(express.urlencoded({ extended: false }));
+  app.use(express.json());
+  setupOAuthRoutes(app);
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, () => resolve());
+  });
+  const addr = server.address();
+  base = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+});
+
+afterAll(() => {
+  server?.close();
+  if (savedBaseUrl === undefined) delete process.env.PUBLIC_BASE_URL;
+  else process.env.PUBLIC_BASE_URL = savedBaseUrl;
+  resetBaseUrlCache();
+});
+
+async function authorize(redirectUri: string, state: string): Promise<URL> {
+  const q = new URLSearchParams({
+    response_type: "code",
+    client_id: "any",
+    redirect_uri: redirectUri,
+    state,
+    code_challenge: "abc",
+    code_challenge_method: "S256",
+  });
+  const res = await fetch(`${base}/oauth/authorize?${q}`, { redirect: "manual" });
+  expect(res.status).toBe(302);
+  return new URL(res.headers.get("location") || "");
+}
+
+describe("/oauth/authorize forwards source_app to Local Falcon", () => {
+  test("Claude", async () => {
+    const loc = await authorize("https://claude.ai/api/mcp/auth_callback", "st-claude");
+    expect(loc.origin + loc.pathname).toBe("https://app.localfalcon.com/oauth-v2/authorize");
+    expect(loc.searchParams.get("source_app")).toBe("claude");
+  });
+
+  test("Meta AI", async () => {
+    process.env.ADDITIONAL_TRUSTED_REDIRECT_DOMAINS = "agent.meta.ai";
+    const { resetTrustedDomainCache } = await import("./clientStore");
+    resetTrustedDomainCache();
+    const loc = await authorize("https://agent.meta.ai/api/hatch/oauth/callback", "st-meta");
+    expect(loc.searchParams.get("source_app")).toBe("meta_ai");
+    delete process.env.ADDITIONAL_TRUSTED_REDIRECT_DOMAINS;
+    resetTrustedDomainCache();
+  });
+
+  test("desktop client on loopback", async () => {
+    const loc = await authorize("http://localhost:33418/cb", "st-local");
+    expect(loc.searchParams.get("source_app")).toBe("local");
+  });
+});
+
+describe("/oauth/token sends source_app to Local Falcon", () => {
+  test("ChatGPT token exchange", async () => {
+    const realFetch = globalThis.fetch;
+    let upstreamBody = "";
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.startsWith("https://app.localfalcon.com/oauth-v2/token")) {
+        upstreamBody = String(init?.body ?? "");
+        return new Response(JSON.stringify({ success: true, data: { api_key: "k123" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return realFetch(input, init);
+    }) as typeof fetch;
+    try {
+      const res = await realFetch(`${base}/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: "c1",
+          code_verifier: "v1",
+          redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+        }).toString(),
+      });
+      expect(res.status).toBe(200);
+      const sent = new URLSearchParams(upstreamBody);
+      expect(sent.get("source_app")).toBe("chatgpt");
+      expect(sent.get("redirect_uri")).toBe("https://mcp.localfalcon.com/oauth/callback");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});

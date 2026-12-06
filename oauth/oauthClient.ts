@@ -28,6 +28,8 @@ export function generateAuthorizationUrl(
     codeChallengeMethod?: string;
     scope?: string;
     resource?: string;
+    /** The AI app connecting (oauth/sourceApp.ts), for Local Falcon's sign-up attribution. */
+    sourceApp?: string;
   }
 ): string {
   const url = new URL(OAUTH_CONFIG.authorizationUrl);
@@ -55,6 +57,11 @@ export function generateAuthorizationUrl(
     url.searchParams.set("resource", options.resource);
   }
 
+  // Lets Local Falcon record which AI app a new account came from.
+  if (options?.sourceApp) {
+    url.searchParams.set("source_app", options.sourceApp);
+  }
+
   return url.toString();
 }
 
@@ -65,7 +72,8 @@ export async function exchangeCodeForToken(
   code: string,
   redirectUri: string,
   codeVerifier?: string,
-  resource?: string
+  resource?: string,
+  sourceApp?: string
 ): Promise<OAuthTokenResponse> {
   const body = new URLSearchParams({
     grant_type: OAUTH_CONFIG.grantType,
@@ -83,6 +91,11 @@ export async function exchangeCodeForToken(
   // Add resource indicator (RFC 8707) if provided
   if (resource) {
     body.set("resource", resource);
+  }
+
+  // Lets Local Falcon record which AI app connected an existing account.
+  if (sourceApp) {
+    body.set("source_app", sourceApp);
   }
 
   // Create Basic auth header for client credentials

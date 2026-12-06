@@ -21,6 +21,7 @@ import {
 } from "./oauthClient.js";
 import { clearAuthCache, isTransientError } from "./provider.js";
 import { checkRedirectUri } from "./clientStore.js";
+import { sourceAppForRedirectUri } from "./sourceApp.js";
 import { resolveBaseUrl } from "./baseUrl.js";
 import { fetchLocalFalconAccountInfo } from "../localfalcon.js";
 import {
@@ -327,6 +328,9 @@ async function handleAuthorize(req: Request, res: Response): Promise<void> {
       codeChallengeMethod: codeChallengeMethod || "S256",
       scope,
       resource,
+      // The AI app's redirect_uri passed checkRedirectUri above, so its host
+      // names the app reliably. Local Falcon saves it with a new account.
+      sourceApp: sourceAppForRedirectUri(clientRedirectUri),
     });
 
     console.log(`[OAuth] Redirecting to authorization URL: ${authUrl}`);
@@ -519,11 +523,18 @@ async function handleAuthorizationCodeGrant(req: Request, res: Response): Promis
       console.log("[OAuth] Client redirect_uri:", redirect_uri, "-> using ours:", ourRedirectUri);
     }
 
+    // The AI app's own redirect_uri (OAuth requires it here) names the app, so
+    // an existing account that connects is attributed too. Absent: no label.
+    const sourceApp = typeof redirect_uri === "string" && redirect_uri !== ourRedirectUri
+      ? sourceAppForRedirectUri(redirect_uri)
+      : undefined;
+
     const tokenResponse = await exchangeCodeForToken(
       code as string,
       ourRedirectUri,
       code_verifier,
-      resource
+      resource,
+      sourceApp
     );
 
     console.log("[OAuth] Token response from LocalFalcon:", Object.keys(tokenResponse));

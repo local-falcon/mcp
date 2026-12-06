@@ -119,6 +119,8 @@ const PLATFORMS: PlatformRule[] = [
   { label: "gemini", hosts: ["gemini.google.com"], tokens: ["gemini"] },
   { label: "copilot", hosts: ["copilot.microsoft.com"], tokens: ["copilot"] },
   { label: "mistral", hosts: ["mistral.ai"], tokens: ["mistral"] },
+  // Grok connects as client "connectors-manager" with User-Agent grok-connectors-manager.
+  { label: "grok", hosts: ["x.ai", "grok.com"], tokens: ["grok"] },
   { label: "localfalcon", hosts: ["localfalcon.com"], tokens: [] },
 ];
 
@@ -203,8 +205,8 @@ function userAgentTokenOf(value: string | undefined): string | undefined {
   return sanitizeRequestSource(value.trim().split(/[\s/]/)[0]);
 }
 
-/** Canonical label for a host, if it belongs to a known platform. */
-function platformForHost(host: string | undefined): string | undefined {
+/** Canonical label for a host, if it belongs to a known platform. Also used by oauth/sourceApp.ts. */
+export function platformForHost(host: string | undefined): string | undefined {
   if (!host) return undefined;
   for (const { label, hosts } of PLATFORMS) {
     if (hosts.some((h) => host === h || host.endsWith(`.${h}`))) return label;

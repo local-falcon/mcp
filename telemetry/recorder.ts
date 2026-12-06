@@ -129,11 +129,25 @@ export function platformFor(clientName: string | undefined, requestSource: strin
   if (/chatgpt|openai/.test(name)) return "ChatGPT";
   if (/local[-_ ]?falcon/.test(name)) return "Local Falcon API";
   if (/claude|anthropic/.test(name)) return "Claude.ai";
+  // Meta AI's connector initializes as "Muse" (keys issued to agent.meta.ai
+  // redirects are used by sessions named "Muse" in mcp-analytics, Dec 6 2026).
+  if (/^muse/.test(name)) return "Meta AI";
+  if (/perplexity/.test(name)) return "Perplexity";
+  if (/gemini/.test(name)) return "Gemini";
+  if (/copilot/.test(name)) return "Copilot";
+  if (/grok/.test(name)) return "Grok";
   switch ((requestSource ?? "").toLowerCase()) {
     case "chatgpt": return "ChatGPT";
     case "claude": return "Claude.ai";
     case "cursor": return "Cursor";
     case "codex": return "Codex";
+    case "muse": return "Meta AI";
+    // Perplexity initializes as "mcp"; its User-Agent (Perplexity-MCP) gives this label.
+    case "perplexity": return "Perplexity";
+    case "gemini": return "Gemini";
+    case "copilot": return "Copilot";
+    // Grok initializes as "connectors-manager"; its User-Agent gives this label.
+    case "grok": return "Grok";
     default: return "Other";
   }
 }
