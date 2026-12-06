@@ -21,6 +21,7 @@ import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFa
   updateGbpLocation, updateGbpHours, updateGbpStatus, updateGbpAttributes,
   submitLocalFalconFeedback, listLocalFalconFeedback, getLocalFalconFeedback } from "./localfalcon.js";
 import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreenshots.js";
+import { starterSuggestionFor } from "./starterCampaign.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
@@ -1575,7 +1576,20 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       }
 
       const resp = await fetchLocalFalconAccountInfo(apiKey, handleNullOrUndefined(returnField) as any, handleNullOrUndefined(fieldmask));
-      const result = profile === "chatgpt" && resp?.success !== false ? sanitizeAccountResponse(resp) : resp;
+      let result = profile === "chatgpt" && resp?.success !== false ? sanitizeAccountResponse(resp) : resp;
+      // New accounts with no scans yet get a starter-campaign suggestion as
+      // response data (starterCampaign.ts). Added after sanitizing; its ChatGPT
+      // copy is already neutral.
+      const gettingStarted = await starterSuggestionFor(
+        apiKey,
+        resp,
+        profile,
+        fetchLocalFalconAccountInfo,
+        (key, limit) => fetchLocalFalconReports(key, limit)
+      );
+      if (gettingStarted && result && typeof result === "object" && !Array.isArray(result)) {
+        result = { ...result, getting_started: gettingStarted };
+      }
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     },
   )
