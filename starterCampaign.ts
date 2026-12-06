@@ -13,13 +13,14 @@
  * - First run: two 25-point scans (5x5, one keyword, Google Maps + ChatGPT)
  *   plus 25 credits of AI analysis each = 100. The campaign report and its AI
  *   summary are free (LF.data campaign-reports.php inserts no credit row).
- * - A start date in the past makes LF schedule the first automatic run one
- *   frequency step out (get_next_run_date), so runLocalFalconCampaign then
- *   runs it once now, with no double run. A future start that is more than
- *   3 hours away plus a manual run would run twice.
+ * - The campaign starts at submission time: startDate/startTime are "now" in
+ *   the account's timezone, and LF.api (local-falcon/LF.api#7) runs a start
+ *   time that has already passed immediately, like the app's "Run Scans
+ *   Immediately" button. So no runLocalFalconCampaign call is needed (one
+ *   would run it twice).
  * - A later run with too few credits is skipped whole and the campaign is
- *   paused (LF.internal v3/campaigns/run.php), unless Auto Recharge with a
- *   saved card covers it. Campaigns created from ChatGPT block recharge.
+ *   paused (LF.internal v3/campaigns/run.php). Auto Recharge needs a saved
+ *   card, which an account this new with no scans doesn't have.
  */
 
 import type { McpProfile } from "./chatgptPolicy.js";
@@ -50,7 +51,7 @@ export function usableCredits(data: any): number {
 }
 
 /** Account fields the decision needs; fetched with this fieldmask when the caller's own fieldmask hid them. */
-export const GATING_FIELDMASK = "date_registered,package,credit_package,credits";
+export const GATING_FIELDMASK = "date_registered,package,credit_package,credits,meta";
 
 export function hasGatingFields(data: any): boolean {
   return !!data && typeof data === "object" && "date_registered" in data && "credits" in data;
@@ -64,17 +65,49 @@ export function mayGetStarterSuggestion(data: any, nowMs: number = Date.now()): 
   return true;
 }
 
+/**
+ * "Now" as createLocalFalconCampaign wants it (MM/DD/YYYY and "h:mm AM"), in
+ * the account's timezone (data.meta.timezone; LF defaults it to
+ * America/New_York). Undefined when there is no usable timezone.
+ */
+export function startNowFor(data: any, nowMs: number = Date.now()): { date: string; time: string } | undefined {
+  const tz = typeof data?.meta?.timezone === "string" ? data.meta.timezone : "";
+  if (!tz) return undefined;
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+      })
+        .formatToParts(new Date(nowMs))
+        .map((p) => [p.type, p.value])
+    );
+    return { date: `${parts.month}/${parts.day}/${parts.year}`, time: `${parts.hour}:${parts.minute} ${String(parts.dayPeriod).toUpperCase()}` };
+  } catch {
+    return undefined;
+  }
+}
+
 /** The getting_started object added to the account response. */
-export function starterCampaignSuggestion(data: any, profile: McpProfile): Record<string, unknown> {
+export function starterCampaignSuggestion(data: any, profile: McpProfile, nowMs: number = Date.now()): Record<string, unknown> {
+  const start = startNowFor(data, nowMs);
+  const startArgs = start
+    ? `startDate "${start.date}" and startTime "${start.time}" (now, in the account's timezone, so it starts at submission and the first run begins right away)`
+    : "startDate set to today's date (MM/DD/YYYY) and startTime set to the current time, so it starts at submission and the first run begins right away";
+
   const suggestion: Record<string, unknown> = {
     use_only_if:
       "The user has no request in progress. If they connected Local Falcon to do something specific, do that instead and don't mention this.",
     suggestion:
-      "This account is new and has no scans yet. A good first step is a starter campaign for one of the user's business locations: one keyword, a 5x5 grid, Google Maps and ChatGPT, AI analysis on, running monthly. Each run gives a scan report with AI analysis for each platform, plus a campaign report that compares them side by side, which shows gaps such as being visible on Google Maps but not in ChatGPT.",
+      "This account is new and has no scans yet. A good first step is a starter campaign for one of the user's business locations: one keyword, a 5x5 grid, Google Maps and ChatGPT, AI analysis on. Each run gives a scan report with AI analysis for each platform, plus a campaign report that compares them side by side, which shows gaps such as being visible on Google Maps but not in ChatGPT. Suggest repeating it monthly to track changes; if the user doesn't want it to repeat, one time works too.",
     steps: [
-      "If the business isn't saved yet: searchForLocalFalconBusinessLocation (2 credits per search), then saveLocalFalconBusinessLocationToAccount.",
-      'createLocalFalconCampaign with gridSize "5", platforms "google,chatgpt", aiAnalysis true, frequency "monthly", one keyword the business wants to be found for, a radius that fits how far its customers travel, startDate set to yesterday\'s date (MM/DD/YYYY) and startTime "12:00 AM". A start date in the past schedules the next automatic run about a month out.',
-      "Then call runLocalFalconCampaign once to run it now. Don't call it more than once.",
+      "Check listAllLocalFalconLocations first: locations already saved or imported from Google need no search. Otherwise searchForLocalFalconBusinessLocation (2 credits per search), then saveLocalFalconBusinessLocationToAccount.",
+      `createLocalFalconCampaign with gridSize "5", platforms "google,chatgpt", aiAnalysis true, frequency "monthly" (or "one-time" if the user doesn't want it to repeat), one keyword the business wants to be found for, a radius that fits how far its customers travel, and ${startArgs}. Don't also call runLocalFalconCampaign: that would run it twice.`,
     ],
   };
 
@@ -82,8 +115,8 @@ export function starterCampaignSuggestion(data: any, profile: McpProfile): Recor
     const credits = usableCredits(data);
     suggestion.credits =
       profile === "chatgpt"
-        ? `This account has ${credits} credits and no plan. The first run uses ${STARTER_RUN_CREDITS} credits: two 25-point scans plus 25 credits of AI analysis for each scan. The campaign report and its AI summary use no credits. Each later monthly run also needs ${STARTER_RUN_CREDITS} credits; when the balance is lower, that run is skipped and the campaign is paused. Plans and credit information: ${PRICING_URL}. State these facts before creating the campaign.`
-        : `This account has ${credits} credits and no plan. The first run uses ${STARTER_RUN_CREDITS} credits: two 25-point scans plus 25 credits of AI analysis for each scan. The campaign report and its AI summary use no credits. Each later monthly run also needs ${STARTER_RUN_CREDITS} credits; when the balance is lower, that run is skipped and the campaign pauses until credits are added with a plan or a credit purchase (or Auto Recharge, if the account has it on with a saved card). Tell the user this plainly before creating the campaign.`;
+        ? `This account has ${credits} credits and no plan. The first run uses ${STARTER_RUN_CREDITS} credits: two 25-point scans plus 25 credits of AI analysis for each scan. The campaign report and its AI summary use no credits. A monthly campaign needs ${STARTER_RUN_CREDITS} credits for each later run; when the balance is lower, that run is skipped and the campaign is paused. Plans and credit information: ${PRICING_URL}. State these facts before creating the campaign.`
+        : `This account has ${credits} credits and no plan. The first run uses ${STARTER_RUN_CREDITS} credits: two 25-point scans plus 25 credits of AI analysis for each scan. The campaign report and its AI summary use no credits. A monthly campaign needs ${STARTER_RUN_CREDITS} credits for each later run; when the balance is lower, that run is skipped and the campaign pauses until credits are added with a plan or a credit purchase. Tell the user this plainly before creating the campaign.`;
   }
 
   return suggestion;
@@ -156,7 +189,7 @@ export async function starterSuggestionFor(
 
     if (hasAnyScans(await fetchReports(apiKey, "1"))) return undefined;
 
-    return starterCampaignSuggestion(data, profile);
+    return starterCampaignSuggestion(data, profile, nowMs);
   } catch {
     return undefined;
   }

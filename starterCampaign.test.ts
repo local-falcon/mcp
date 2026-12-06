@@ -5,6 +5,7 @@ import {
   resetStarterCache,
   starterCampaignSuggestion,
   starterSuggestionFor,
+  startNowFor,
 } from "./starterCampaign";
 import { PRICING_URL, sanitizeAccountResponse } from "./chatgptPolicy";
 
@@ -18,6 +19,7 @@ function freeAccount(over: Record<string, unknown> = {}) {
     data: {
       email: "new@example.com",
       date_registered: NOW / 1000 - 3600,
+      meta: { timezone: "America/New_York" },
       package: [],
       credits: { credit_package_total: 0, credit_package_remaining: 0, total_usable_credits: 174 },
       ...over,
@@ -64,13 +66,18 @@ describe("account classification", () => {
 
 describe("suggestion copy", () => {
   test("free account, normal profile: states the credits plainly", () => {
-    const s = starterCampaignSuggestion(freeAccount().data, "normal");
+    const s = starterCampaignSuggestion(freeAccount().data, "normal", NOW);
     expect(String(s.use_only_if)).toContain("no request in progress");
     expect(String(s.credits)).toContain("174 credits");
     expect(String(s.credits)).toContain("first run uses 100 credits");
     expect(String(s.credits)).toContain("campaign pauses");
     expect(JSON.stringify(s.steps)).toContain('platforms \\"google,chatgpt\\"');
-    expect(JSON.stringify(s.steps)).toContain("runLocalFalconCampaign once");
+    // NOW is 21:00 UTC = 4:00 PM in New York.
+    expect(JSON.stringify(s.steps)).toContain('startDate \\"12/06/2026\\" and startTime \\"4:00 PM\\"');
+    expect(JSON.stringify(s.steps)).toContain("Don't also call runLocalFalconCampaign");
+    expect(JSON.stringify(s.steps)).toContain('\\"one-time\\"');
+    expect(JSON.stringify(s.steps)).toContain("listAllLocalFalconLocations first");
+    expect(String(s.credits)).not.toMatch(/recharge/i);
   });
 
   test("free account, ChatGPT profile: neutral, pricing link only, survives the sanitizer", () => {
@@ -84,6 +91,20 @@ describe("suggestion copy", () => {
     const s = starterCampaignSuggestion(paidAccount().data, "normal");
     expect(s.credits).toBeUndefined();
     expect(JSON.stringify(s)).not.toMatch(/174|plan/);
+  });
+});
+
+describe("startNowFor", () => {
+  test("formats now in the account's timezone", () => {
+    expect(startNowFor({ meta: { timezone: "America/New_York" } }, NOW)).toEqual({ date: "12/06/2026", time: "4:00 PM" });
+    expect(startNowFor({ meta: { timezone: "Asia/Tokyo" } }, NOW)).toEqual({ date: "12/07/2026", time: "6:00 AM" });
+  });
+
+  test("no or bad timezone: undefined, and the copy falls back to generic wording", () => {
+    expect(startNowFor({}, NOW)).toBeUndefined();
+    expect(startNowFor({ meta: { timezone: "Not/AZone" } }, NOW)).toBeUndefined();
+    const s = starterCampaignSuggestion({ ...freeAccount().data, meta: {} }, "normal", NOW);
+    expect(JSON.stringify(s.steps)).toContain("today's date");
   });
 });
 
@@ -110,7 +131,7 @@ describe("starterSuggestionFor", () => {
     };
     const s = await starterSuggestionFor("k3", { success: true, data: { email: "x" } }, "normal", fetchAccount, async () => noScans, NOW);
     expect(s).toBeDefined();
-    expect(masks).toEqual(["date_registered,package,credit_package,credits"]);
+    expect(masks).toEqual(["date_registered,package,credit_package,credits,meta"]);
   });
 
   test("old accounts are cached as not eligible: no repeat gating fetch", async () => {
