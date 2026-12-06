@@ -119,6 +119,8 @@ const PLATFORMS: PlatformRule[] = [
   { label: "gemini", hosts: ["gemini.google.com"], tokens: ["gemini"] },
   { label: "copilot", hosts: ["copilot.microsoft.com"], tokens: ["copilot"] },
   { label: "mistral", hosts: ["mistral.ai"], tokens: ["mistral"] },
+  // Grok connects as client "connectors-manager" with User-Agent grok-connectors-manager.
+  { label: "grok", hosts: ["x.ai", "grok.com"], tokens: ["grok"] },
   { label: "localfalcon", hosts: ["localfalcon.com"], tokens: [] },
 ];
 

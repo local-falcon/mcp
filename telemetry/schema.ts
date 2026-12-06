@@ -10,6 +10,11 @@ export type Platform =
   | "Codex"
   | "ChatGPT"
   | "Cursor"
+  | "Meta AI"
+  | "Gemini"
+  | "Perplexity"
+  | "Copilot"
+  | "Grok"
   | "Local Falcon API"
   | "Other";
 
