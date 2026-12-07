@@ -350,7 +350,9 @@ export function isTimeoutError(error: unknown): boolean {
 //   - Non-JSON error body (e.g., reviewsAnalysis plain text): pass through with a
 //     generic "Local Falcon API error" prefix and status.
 //   - Unknown/5xx: generic fallback with status + server message.
-export function parseApiError(status: number, errorBody: string | any): Error {
+export type LocalFalconApiError = Error & { status: number; serverMessage?: string };
+
+export function parseApiError(status: number, errorBody: string | any): LocalFalconApiError {
   let parsed: any = null;
   if (typeof errorBody === 'string') {
     try {
@@ -370,44 +372,48 @@ export function parseApiError(status: number, errorBody: string | any): Error {
   const serverSuffix = serverMessage ? ` (Server: ${serverMessage})` : '';
 
   const effectiveStatus = serverCode || status;
+  // The composed message is unchanged; status and server message ride along so a
+  // caller can branch on what LF.api actually said without re-parsing the text.
+  const withDetail = (error: Error): LocalFalconApiError =>
+    Object.assign(error, { status: effectiveStatus, serverMessage });
 
   if (effectiveStatus === 404) {
-    return new Error(
+    return withDetail(new Error(
       `Report not found. The reportKey may not exist, may have expired, or may belong to a different account. Verify the reportKey is correct.${serverSuffix}`
-    );
+    ));
   }
   if (effectiveStatus === 403) {
-    return new Error(
+    return withDetail(new Error(
       `Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope.${serverSuffix}`
-    );
+    ));
   }
   if (effectiveStatus === 400) {
     const fallbackText =
       typeof errorBody === 'string' && !parsed ? ` ${errorBody.trim().slice(0, 500)}` : '';
-    return new Error(
+    return withDetail(new Error(
       `Invalid request (400).${serverSuffix || fallbackText || ' No server detail provided.'}`
-    );
+    ));
   }
   if (effectiveStatus === 401) {
-    return new Error(
+    return withDetail(new Error(
       `Authentication failed. Check your API key.${serverSuffix}`
-    );
+    ));
   }
   if (effectiveStatus === 429) {
-    return new Error(
+    return withDetail(new Error(
       `Rate limit exceeded. Wait a moment before retrying.${serverSuffix}`
-    );
+    ));
   }
 
   // Non-JSON plain-text error body (e.g., the reviewsAnalysis endpoint returning
   // "You do not have permission to access this resource.")
   if (parsed === null && typeof errorBody === 'string' && errorBody.trim()) {
-    return new Error(
+    return withDetail(new Error(
       `Local Falcon API error (status ${status}): ${errorBody.trim().slice(0, 500)}`
-    );
+    ));
   }
 
-  return new Error(`Local Falcon API error: ${status}${serverSuffix}`);
+  return withDetail(new Error(`Local Falcon API error: ${status}${serverSuffix}`));
 }
 
 // Unwraps LF.api's standard {code, success, message, parameters, data, field_mask_warnings}
@@ -1221,6 +1227,18 @@ export async function fetchLocalFalconGoogleBusinessLocations(apiKey: string, ne
 
     return await safeParseJson(res);
   });
+}
+
+/**
+ * True when LF.api refused an On-Demand endpoint (e.g. /v1/places) because the
+ * account has no On-Demand access: code 401 with a message naming On-Demand.
+ * Decided from the status and server message parseApiError attaches, so other
+ * 401s (a bad API key), any other status, timeouts and network errors are false.
+ */
+export function isOnDemandRefusal(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { status, serverMessage } = error as Partial<LocalFalconApiError>;
+  return status === 401 && typeof serverMessage === 'string' && /on-demand/i.test(serverMessage);
 }
 
 /**
