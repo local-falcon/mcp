@@ -9,7 +9,7 @@ import dotenv from "dotenv";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFalconGoogleBusinessLocations, fetchLocalFalconGrid, fetchLocalFalconKeywordAtCoordinate, fetchLocalFalconKeywordReport, fetchLocalFalconKeywordReports, fetchLocalFalconLocationReport, fetchLocalFalconLocationReports, fetchAllLocalFalconLocations, fetchLocalFalconLocationGroups, fetchLocalFalconRankingAtCoordinate, fetchLocalFalconReport, fetchLocalFalconReports, fetchLocalFalconTrendReport, fetchLocalFalconTrendReports, fetchLocalFalconCompetitorReports, fetchLocalFalconCompetitorReport, fetchLocalFalconCampaignReports, fetchLocalFalconCampaignReport, fetchLocalFalconGuardReports, fetchLocalFalconGuardReport, runLocalFalconScan, searchForLocalFalconBusinessLocation, fetchLocalFalconAccountInfo, saveLocalFalconBusinessLocationToAccount, addLocationsToFalconGuard, pauseFalconGuardProtection, resumeFalconGuardProtection, removeFalconGuardProtection, createLocalFalconCampaign, updateLocalFalconCampaign, runLocalFalconCampaign, pauseLocalFalconCampaign, resumeLocalFalconCampaign, reactivateLocalFalconCampaign, fetchLocalFalconReviewsAnalysisReports, fetchLocalFalconReviewsAnalysisReport, searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle,
+import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFalconGoogleBusinessLocations, fetchLocalFalconGrid, fetchLocalFalconKeywordAtCoordinate, fetchLocalFalconKeywordReport, fetchLocalFalconKeywordReports, fetchLocalFalconLocationReport, fetchLocalFalconLocationReports, fetchAllLocalFalconLocations, fetchLocalFalconLocationGroups, fetchLocalFalconRankingAtCoordinate, fetchLocalFalconReport, fetchLocalFalconReports, fetchLocalFalconTrendReport, fetchLocalFalconTrendReports, fetchLocalFalconCompetitorReports, fetchLocalFalconCompetitorReport, fetchLocalFalconCampaignReports, fetchLocalFalconCampaignReport, fetchLocalFalconGuardReports, fetchLocalFalconGuardReport, runLocalFalconScan, searchForLocalFalconBusinessLocation, isOnDemandRefusal, fetchLocalFalconAccountInfo, saveLocalFalconBusinessLocationToAccount, addLocationsToFalconGuard, pauseFalconGuardProtection, resumeFalconGuardProtection, removeFalconGuardProtection, createLocalFalconCampaign, updateLocalFalconCampaign, runLocalFalconCampaign, pauseLocalFalconCampaign, resumeLocalFalconCampaign, reactivateLocalFalconCampaign, fetchLocalFalconReviewsAnalysisReports, fetchLocalFalconReviewsAnalysisReport, searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle,
   getGbpLocation, getGbpGoogleUpdated, getGbpVerification, getGbpAttributes, listGbpServices,
   getGbpMetrics, listGbpPosts, listGbpMedia, listGbpCustomerMedia, listGbpReviews, listGbpLinks,
   listGbpCategories, listGbpChains, listGbpAttributeMetadata, listGbpActionTypes,
@@ -693,7 +693,7 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
   // Search Google for Place ID - OnDemand Endpoint
   registerTool(
     "getLocalFalconGoogleBusinessLocations",
-    "Searches Google for business listings to find Place IDs needed for runLocalFalconScan. ONLY use this if: 1) Place ID not found in previous scan reports, AND 2) Business not found in listAllLocalFalconLocations. This is the last resort for finding a Place ID. Returns multiple potential matches - verify you have the correct business before scanning.",
+    "Searches Google for business listings to find Place IDs needed for runLocalFalconScan. ONLY use this if: 1) Place ID not found in previous scan reports, AND 2) Business not found in listAllLocalFalconLocations. This is the last resort for finding a Place ID. Returns multiple potential matches - verify you have the correct business before scanning. For accounts without On-Demand API access this automatically uses the standard business search, which costs 2 Local Falcon credits.",
     {
       nextToken: z.string().optional().describe("Pagination token for additional results."),
       query: z.string().describe("The query to search for."),
@@ -706,9 +706,26 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
       if (!apiKey) {
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
-      const resp = await fetchLocalFalconGoogleBusinessLocations(apiKey, handleNullOrUndefined(nextToken), query, handleNullOrUndefined(near), handleNullOrUndefined(fieldmask));
+      let resp: any;
+      try {
+        resp = await fetchLocalFalconGoogleBusinessLocations(apiKey, handleNullOrUndefined(nextToken), query, handleNullOrUndefined(near), handleNullOrUndefined(fieldmask));
+      } catch (error) {
+        // /v1/places is On-Demand only. Accounts without On-Demand (most new users) get
+        // a 401 refusal; answer with the standard search every account can use rather
+        // than leaving the AI to discover it. Any other failure surfaces as before.
+        if (!isOnDemandRefusal(error)) throw error;
+        const search = await searchForLocalFalconBusinessLocation(apiKey, query, "google", near ? near : undefined);
+        const ignoredToken = nextToken ? " The nextToken was ignored: the standard search returns a single page of results." : "";
+        resp = {
+          fallback: "standard_location_search",
+          note: `This account doesn't have On-Demand API access, so this used the standard business search, which costs 2 Local Falcon credits.${ignoredToken}`,
+          ...search,
+        };
+      }
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
-    }
+    },
+    // The On-Demand path is metered separately, but the fallback spends 2 existing credits.
+    { spendsCredits: true },
   );
 
   // Run a Dashboard Scan v2

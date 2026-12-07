@@ -96,11 +96,13 @@ describe("every tool is recorded", () => {
     });
   }
 
-  test("the three credit-spending tools carry _meta.spendsCredits (coordinate checks record no charge)", async () => {
+  // getLocalFalconGoogleBusinessLocations is On-Demand (metered separately), but falls
+  // back to the 2-credit business search for accounts without On-Demand access.
+  test("the four credit-spending tools carry _meta.spendsCredits (coordinate checks record no charge)", async () => {
     const { client } = await connect("normal");
     const { tools } = await client.listTools();
     const spending = tools.filter((t) => (t._meta as any)?.spendsCredits === true).map((t) => t.name).sort();
-    expect(spending).toEqual(["runLocalFalconCampaign", "runLocalFalconScan", "searchForLocalFalconBusinessLocation"]);
+    expect(spending).toEqual(["getLocalFalconGoogleBusinessLocations", "runLocalFalconCampaign", "runLocalFalconScan", "searchForLocalFalconBusinessLocation"]);
   });
 });
 
@@ -149,7 +151,7 @@ describe("a recorded tool call", () => {
     expect(scan[1]).toBe("Run Ranking Scan");
     expect(scan[2]).toBe("Scans & campaign runs");
     expect(scan[4]).toBe(true);
-    expect(tools.filter((t) => t[4] === true)).toHaveLength(3);
+    expect(tools.filter((t) => t[4] === true)).toHaveLength(4);
 
     // The API key never appears in anything written.
     const everything = JSON.stringify(sql.queries.map((q) => q.params.map((p) => (Buffer.isBuffer(p) ? p.toString() : p))));

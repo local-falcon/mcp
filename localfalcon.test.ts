@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildEagerPendingResponse,
   buildScanTimeoutFallback,
+  isOnDemandRefusal,
   isTimeoutError,
   parseApiError,
   unwrapWithWarnings,
@@ -413,5 +414,39 @@ describe("parseApiError", () => {
     const wrapper = JSON.stringify({ code: 404, message: "nope" });
     const err = parseApiError(200, wrapper);
     expect(err.message).toContain("Report not found");
+  });
+});
+
+describe("isOnDemandRefusal", () => {
+  const ON_DEMAND = "You do not have permission to access Local Falcon On-Demand API endpoints.";
+
+  test("parseApiError keeps the effective status and server message on the Error", () => {
+    const err = parseApiError(401, JSON.stringify({ code: 401, success: false, message: ON_DEMAND }));
+    expect(err.status).toBe(401);
+    expect(err.serverMessage).toBe(ON_DEMAND);
+    expect(err.message).toBe(`Authentication failed. Check your API key. (Server: ${ON_DEMAND})`);
+  });
+
+  test("true for LF.api's On-Demand 401, as a body string or a parsed object", () => {
+    expect(isOnDemandRefusal(parseApiError(401, JSON.stringify({ code: 401, message: ON_DEMAND })))).toBe(true);
+    expect(isOnDemandRefusal(parseApiError(401, { code: 401, message: ON_DEMAND }))).toBe(true);
+  });
+
+  test("false for a 401 with another message, or no message", () => {
+    expect(isOnDemandRefusal(parseApiError(401, JSON.stringify({ code: 401, message: "The API key you provided is not valid or no longer active." })))).toBe(false);
+    expect(isOnDemandRefusal(parseApiError(401, ""))).toBe(false);
+  });
+
+  test("false for an On-Demand message under any other status", () => {
+    for (const status of [400, 403, 404, 429, 500]) {
+      expect(isOnDemandRefusal(parseApiError(status, JSON.stringify({ code: status, message: ON_DEMAND })))).toBe(false);
+    }
+  });
+
+  test("false for errors that did not come from parseApiError, even if the text mentions On-Demand", () => {
+    expect(isOnDemandRefusal(new Error(`Authentication failed. Check your API key. (Server: ${ON_DEMAND})`))).toBe(false);
+    expect(isOnDemandRefusal(new Error("Request timed out after 30000ms"))).toBe(false);
+    expect(isOnDemandRefusal({ status: 401, serverMessage: ON_DEMAND })).toBe(false);
+    expect(isOnDemandRefusal(undefined)).toBe(false);
   });
 });
