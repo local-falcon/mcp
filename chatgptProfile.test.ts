@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { reportFromToolResult } from "./ui/geogrid-heatmap/report-loader";
@@ -116,6 +118,11 @@ describe("resolved source profile and actual MCP discovery", () => {
   });
 
   test("both hosts receive the same bounded geo-grid CSP and existing UI resource", async () => {
+    // The resource handler reads the built widget from dist/ui, which is gitignored and
+    // never falls back to the unbuilt ui/ template. Fail with the remedy rather than an
+    // opaque MCP internal error; never skip, which would hide a real widget regression.
+    const builtWidget = path.resolve(import.meta.dir, "dist/ui/geogrid-heatmap/index.html");
+    if (!fs.existsSync(builtWidget)) throw new Error(`Built widget missing at ${builtWidget}. Run "npm run build:ui" before "bun test".`);
     const connectDomains = ["https://maps.googleapis.com", "https://mapsresources-pa.googleapis.com", "https://csi.gstatic.com"];
     const resourceDomains = [
       "https://maps.googleapis.com", "https://mapsresources-pa.googleapis.com",

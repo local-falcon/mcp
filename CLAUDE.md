@@ -571,6 +571,16 @@ npx tsc --noEmit         # Type check only (strict mode, zero warnings expected)
 npm run build             # Build to dist/ (uses --noCheck for speed)
 ```
 
+Both build scripts run through `cross-env`, so they work from cmd.exe/PowerShell too.
+
+### Test
+```bash
+npm run build:ui          # Required once per checkout: the widget test reads dist/ui/geogrid-heatmap/index.html
+npm test                  # bun test (no bun on PATH? use: npx --yes bun test)
+```
+
+No CI job or Docker build runs the test suite, so a test failure is only ever reproducible locally.
+
 ### Run
 ```bash
 npm run start             # STDIO mode (default)

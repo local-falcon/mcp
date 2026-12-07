@@ -35,13 +35,13 @@
   ],
   "scripts": {
     "test": "bun test",
-    "build:ui": "NODE_OPTIONS=--max-old-space-size=12288 UI_ENTRY=geogrid-heatmap vite build --config vite.ui.config.ts",
+    "build:ui": "cross-env NODE_OPTIONS=--max-old-space-size=12288 UI_ENTRY=geogrid-heatmap vite build --config vite.ui.config.ts",
     "start": "bun run index.ts",
     "start:sse": "bun run index.ts sse",
     "start:stdio": "bun run index.ts stdio",
     "start:http": "bun run index.ts http",
     "start:HTTPAndSSE": "bun run index.ts HTTPAndSSE",
-    "build": "npx rimraf dist && NODE_OPTIONS=--max-old-space-size=12288 tsc --noCheck && npm run build:ui",
+    "build": "npx rimraf dist && cross-env NODE_OPTIONS=--max-old-space-size=12288 tsc --noCheck && npm run build:ui",
     "inspector": "npx @modelcontextprotocol/inspector bun start",
     "docker:build": "docker build -t local-falcon-mcp .",
     "docker:run": "docker run -it --rm --env-file .env --name local-falcon-mcp local-falcon-mcp"
@@ -67,6 +67,7 @@
     "@types/cors": "^2.8.18",
     "@types/express": "^5.0.1",
     "@types/marked": "^6.0.0",
+    "cross-env": "^10.1.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.8.3",
     "vite": "^8.2.2"

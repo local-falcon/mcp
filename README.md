@@ -330,6 +330,17 @@ npm run build
 ```
 
 The build compiles TypeScript to `dist/` and builds the MCP Apps UI widget to `dist/ui/`.
+The scripts use `cross-env`, so they work from cmd.exe and PowerShell as well as a POSIX shell.
+
+### Test
+
+```bash
+npm run build:ui   # once per checkout; dist/ is gitignored
+npm test           # bun test
+```
+
+The widget tests read the built heatmap from `dist/ui/geogrid-heatmap/index.html` and fail
+with a "Built widget missing" error until `build:ui` has run.
 
 ### Run MCP Inspector
 
