@@ -333,7 +333,7 @@ class LiveRecorder implements Recorder {
     this.writer.push("api_calls", [
       e.id, e.at, e.toolCallId ?? null, txt(e.sessionId, 200), e.method, txt(e.path, 1_000) ?? "", int(e.status),
       txt(e.error, 2_000), int(e.durationMs) ?? 0, int(e.queueWaitMs), Math.min(32_767, Math.max(1, e.attempt || 1)),
-      request?.sha ?? null, response?.sha ?? null, int(response?.bytes),
+      request?.sha ?? null, response?.sha ?? null, int(response?.bytes), txt(e.errorCode, 200),
     ]);
   }
 

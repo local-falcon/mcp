@@ -371,7 +371,7 @@ export function startApiCall(target: string, options: any): PendingApiCall | und
   }
 }
 
-function finishApiCall(call: PendingApiCall, extra: { responseBody?: string; error?: string } = {}): void {
+function finishApiCall(call: PendingApiCall, extra: { responseBody?: string; error?: string; errorCode?: string } = {}): void {
   if (call.done) return;
   call.done = true;
   if (call.timer) clearTimeout(call.timer);
@@ -384,6 +384,7 @@ function finishApiCall(call: PendingApiCall, extra: { responseBody?: string; err
     path: call.path,
     status: call.status,
     error: extra.error,
+    errorCode: extra.errorCode,
     durationMs: call.durationMs ?? performance.now() - call.t0,
     queueWaitMs: call.queueWaitMs,
     attempt: call.attempt,
@@ -400,7 +401,9 @@ export function endApiCall(call: PendingApiCall | undefined, response: Response)
     call.status = response.status;
     call.durationMs = performance.now() - call.t0;
     call.contentType = response.headers?.get?.("content-type") ?? undefined;
-    if (!call.keepBodies) return finishApiCall(call);
+    // A 4xx/5xx is waited on even when its body isn't sampled: the error code
+    // LF.api puts in it is kept (the body itself only when sampled).
+    if (!call.keepBodies && !isErrorStatus(call.status)) return finishApiCall(call);
     pendingByResponse.set(response, call);
     // Error paths read the body with res.text() (or res.json()) instead of
     // safeParseJson. Observe those reads too: nothing is read here, the MCP
@@ -440,8 +443,32 @@ export function attachResponseBody(response: unknown, raw: string): void {
     const call = pendingByResponse.get(response);
     if (!call) return;
     pendingByResponse.delete(response);
-    finishApiCall(call, { responseBody: raw });
+    finishApiCall(call, {
+      responseBody: call.keepBodies ? raw : undefined,
+      errorCode: isErrorStatus(call.status) ? apiErrorCode(raw) : undefined,
+    });
   });
+}
+
+function isErrorStatus(status: number | undefined): boolean {
+  return typeof status === "number" && status >= 400;
+}
+
+/**
+ * LF.api's code_desc from an error body, with its gbp_link_status when present
+ * ("GBP_NOT_LINKED:no_permission"). Undefined for a body that isn't LF.api JSON.
+ */
+export function apiErrorCode(raw: string): string | undefined {
+  let body: any;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const code = typeof body?.code_desc === "string" && body.code_desc.trim() ? body.code_desc.trim() : undefined;
+  const reason = typeof body?.gbp_link_status === "string" && body.gbp_link_status.trim() ? body.gbp_link_status.trim() : undefined;
+  if (!code) return reason ? `:${reason}` : undefined;
+  return reason ? `${code}:${reason}` : code;
 }
 
 /**
