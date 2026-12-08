@@ -169,7 +169,7 @@ The widget is built as a single-file HTML application using Vite and served as a
 
 ## Deployment profiles
 
-The same `https://mcp.localfalcon.com` endpoint automatically exposes **60 tools** to authenticated sessions identified as ChatGPT and **63 tools** to other MCP clients. Profile selection reuses the existing request-source attribution in `requestSource.ts`; there is no separate endpoint, deployment profile variable, or additional client detector. The profile is bound to the authenticated session, and recognized ChatGPT API calls retain `request_source=chatgpt` downstream.
+The same `https://mcp.localfalcon.com` endpoint automatically exposes **60 tools** to authenticated sessions identified as ChatGPT and **65 tools** to other MCP clients: the 63 Local Falcon tools plus the two [Code Mode](#code-mode) tools, which are normal-profile only. Profile selection reuses the existing request-source attribution in `requestSource.ts`; there is no separate endpoint, deployment profile variable, or additional client detector. The profile is bound to the authenticated session, and recognized ChatGPT API calls retain `request_source=chatgpt` downstream.
 
 Session profiles are bound after authentication and ownership checks. Established ChatGPT sessions retain their attribution when later signals are missing or weaker. A later normal-to-ChatGPT change requires a fresh initialization before more tools can run. Recovery retains the profile while its credential-bound record remains in memory (up to 24 hours, bounded by capacity); after a process restart or record expiry/eviction, clients must initialize again. Legacy SSE waits for initialization before registering its tools.
 
@@ -301,6 +301,17 @@ Act on the **live** Google Business Profile behind a location, not on Local Falc
 #### Destructive GBP actions require the user's approval
 
 Deleting a post, media item, review reply or action link, wholesale-replacing services, setting attributes, and marking a profile `CLOSED_PERMANENTLY` are gated by the server before anything is sent to Google. In clients that support MCP elicitation, the server shows the user an approval dialog and proceeds only on an explicit accept. If the dialog is not answered within a few seconds, or cannot be delivered, the tool falls back to the token flow described next, and an unanswered dialog is never treated as approval. In other clients the tool first returns a `confirmation_required` preview describing the exact operation, with a single-use `confirmationToken` that expires after 10 minutes; the AI must show that preview to the user and call the tool again with identical arguments plus the token only after the user approves. A token issued for different arguments, already used, or expired is refused. The API's own literal confirmation tokens are still supplied by the server once approval is obtained.
+
+### Code Mode
+
+Two meta-tools, available to every client except the ChatGPT profile, let an AI client discover the tools above and call them from JavaScript instead of one tool call per step. This is the "code execution with MCP" pattern: the model chains several calls, loops over results, and filters or aggregates large reports in code, returning only what the conversation needs.
+
+* **searchLocalFalconTools**: Lists the tools callable from code with their names, titles, annotation flags and a one-line summary. `query` and `names` narrow the list; `detail: "full"` adds a tool's complete description and the JSON Schema of its arguments.
+* **executeLocalFalconCode**: Runs `code` as the body of an async function in a sandbox. Every tool is an async function on the global `lf` (alias `localfalcon`), e.g. `const r = await lf.listLocalFalconScanReports({ limit: 50 }); return r.reports.map(x => x.report_key);`. `console.*` output is captured and `await sleep(ms)` pauses for up to 30 s. The result is JSON: `{ result, logs, toolCalls: [{ tool, ms, ok }], truncated?, error?: { kind, message, stack? } }`.
+
+The sandbox is a [QuickJS](https://github.com/justjake/quickjs-emscripten) WebAssembly isolate created per execution. It has no `fetch`, `process`, `require`, timers or file access; `lf` is the only way out, and each bridged call runs the same handler, argument validation and policies as a direct tool call. Credits are spent exactly as they would be directly, and the destructive Google Business Profile operations still return the `confirmation_required` preview described above instead of acting; the token is then supplied on the follow-up call, from code or directly.
+
+Limits are configurable with the `CODE_MODE_*` variables in `.env.example`. Defaults: 60 s wall clock (a call may raise its own `timeoutMs`), 10 s of script CPU time, 64 MB of memory, 50 tool calls per execution and a 200 KB result; four executions run concurrently per process and the rest queue.
 
 ## Skills
 

@@ -110,7 +110,9 @@
     { "name": "manageLocalFalconGbpReviewReplies", "description": "Publishes or deletes public replies to reviews, singly or up to 50 at once. Deletes require the user's approval." },
     { "name": "manageLocalFalconGbpActionLinks", "description": "Adds, updates or removes action links. Removals require the user's approval." },
     { "name": "manageLocalFalconGbpServices", "description": "Adds, removes or wholesale-replaces services. replace overwrites the entire list and requires the user's approval." },
-    { "name": "updateLocalFalconGbpProfile", "description": "Updates core details, hours, open status or attributes. CLOSED_PERMANENTLY is effectively irreversible; it and attribute changes require the user's approval." }
+    { "name": "updateLocalFalconGbpProfile", "description": "Updates core details, hours, open status or attributes. CLOSED_PERMANENTLY is effectively irreversible; it and attribute changes require the user's approval." },
+    { "name": "searchLocalFalconTools", "description": "Code mode: lists the tools callable from code with their flags, a one-line summary and, on request, the full description and argument JSON Schema." },
+    { "name": "executeLocalFalconCode", "description": "Code mode: runs JavaScript in a sandbox where every tool is an async function on the global lf, to chain calls and aggregate large reports in one step." }
   ],
   "privacy_policies": [
     "https://www.localfalcon.com/privacy-policy"

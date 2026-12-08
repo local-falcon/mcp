@@ -4,6 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema, ErrorCode, McpError, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { GateServer, GbpConfirmOperation } from "./gbpConfirmation";
+import { CODE_MODE_TOOL_NAMES } from "./codeMode";
 
 // External I/O is replaced at the HTTP boundary. No test can reach a paid API.
 // Each recorded request keeps the flattened form fields so the API-side literal
@@ -286,7 +287,7 @@ describe("tool surface is unchanged apart from the token parameter", () => {
   test("63/60 tools, every write tool accepts confirmationToken, annotations intact", async () => {
     const normal = (await (await connect("normal")).listTools()).tools;
     const chatgpt = (await (await connect("chatgpt")).listTools()).tools;
-    expect(normal).toHaveLength(63);
+    expect(normal).toHaveLength(63 + CODE_MODE_TOOL_NAMES.length);
     expect(chatgpt).toHaveLength(60);
     for (const tools of [normal, chatgpt]) {
       for (const name of WRITE_TOOLS) {

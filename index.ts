@@ -82,7 +82,7 @@ interface SessionData {
 
 // ── Session memory budget ────────────────────────────────────────────────
 //
-// Each live session retains its own McpServer: getServer() registers 60 or 63
+// Each live session retains its own McpServer: getServer() registers 60 or 65
 // tools with their Zod schemas and descriptions per session, measured at
 // ~1.28 MB retained. The SDK forbids sharing one instance — Protocol.connect()
 // throws "Already connected to a transport… use a separate Protocol instance

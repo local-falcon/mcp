@@ -3,6 +3,7 @@ import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY } from 
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
 import { createGbpConfirmationGate } from "./gbpConfirmation.js";
+import { registerCodeModeTools, type RegisteredToolEntry } from "./codeMode.js";
 import { McpServer, ResourceTemplate, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import dotenv from "dotenv";
@@ -425,6 +426,10 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
     );
   };
 
+  // Every registration of this session, for code mode (codeMode.ts): the
+  // bridge calls the same recorded handler tools/call would run.
+  const toolRegistry = new Map<string, RegisteredToolEntry>();
+
   // Profile is selected from authenticated request attribution and fixed for this server/session.
   // Excluded tools are never registered, so raw tools/call cannot bypass discovery.
   function registerTool<S extends z.ZodRawShape>(
@@ -437,6 +442,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
     catalog?.push(catalogEntry(name, description, schema, annotations, meta));
     // Every tool is recorded here, in one place, so a new tool is recorded from its first call.
     const recorded = withRecording(name, annotations, profile, withProfilePolicy(profile, handler));
+    toolRegistry.set(name, { name, description, title: annotations.title, annotations, schema, handler: recorded as any });
     if (meta) {
       // server.tool() has no _meta slot; registerTool() is the same registration with one.
       return server.registerTool(name, { description, inputSchema: schema, annotations, _meta: meta }, recorded as any);
@@ -451,7 +457,9 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
   ) {
     config = { ...config, inputSchema: sharedSchema(`${profile}|${options.localFiles === true}|${name}`, config.inputSchema) };
     catalog?.push(catalogEntry(name, config.description, config.inputSchema, { ...config.annotations, title: config.title }, config._meta));
-    return registerAppTool(server, name, config, withRecording(name, config.annotations, profile, withProfilePolicy(profile, handler)));
+    const recorded = withRecording(name, config.annotations, profile, withProfilePolicy(profile, handler));
+    toolRegistry.set(name, { name, description: config.description, title: config.title, annotations: config.annotations, schema: config.inputSchema, handler: recorded as any });
+    return registerAppTool(server, name, config, recorded);
   }
 
   // Human approval for the seven destructive GBP operations. One gate per
@@ -2359,6 +2367,10 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     }
   );
+
+  // Code mode is normal-profile only, so the submitted ChatGPT tool set is unchanged.
+  // Registered last: it snapshots the registry and must not bridge to itself.
+  if (profile === "normal") registerCodeModeTools({ registerTool, registry: toolRegistry });
 
   if (catalog) catalogTools(profile, catalog);
 

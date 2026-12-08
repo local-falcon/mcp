@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { reportFromToolResult } from "./ui/geogrid-heatmap/report-loader";
 import { projectReportFields } from "./reportPayload";
+import { CODE_MODE_TOOL_NAMES } from "./codeMode";
 
 // External I/O is replaced at the HTTP boundary. No test can reach a paid API.
 let responseBody: unknown = {};
@@ -70,7 +71,7 @@ describe("resolved source profile and actual MCP discovery", () => {
     const chatgpt = await connect("chatgpt");
     const full = (await normal.listTools()).tools;
     const safe = (await chatgpt.listTools()).tools;
-    expect(full).toHaveLength(63);
+    expect(full).toHaveLength(63 + CODE_MODE_TOOL_NAMES.length);
     expect(safe).toHaveLength(60);
     for (const name of excluded) {
       expect(full.some(t => t.name === name)).toBe(true);
@@ -307,7 +308,7 @@ describe("authenticated HTTP session profiles", () => {
       const normal = await init("Claude");
       const normalSid = normal.headers.get("mcp-session-id")!;
       await normal.json();
-      expect((await (await send(list, normalSid)).json()).result.tools).toHaveLength(63);
+      expect((await (await send(list, normalSid)).json()).result.tools).toHaveLength(63 + CODE_MODE_TOOL_NAMES.length);
       const wrongOwner = await send(list, normalSid, { authorization: "Bearer other-fixture", origin: "https://chatgpt.com" });
       expect(wrongOwner.status).toBe(403);
       expect(manager.getSession(normalSid)?.profile).toBe("normal");

@@ -328,6 +328,55 @@ On the normal profile this effectively accepts any public https image URL.
 
 **ChatGPT 429.** `neutralFailure` has a rate-limit branch, so the 20-per-hour limit reads as "limit reached, wait" rather than the generic failure.
 
+### Code Mode (2 tools, normal profile only)
+
+The "code execution with MCP" pattern: the model discovers tools, then runs JavaScript that
+calls them as functions inside a sandbox, so chaining, looping and aggregating large reports
+happen in one round-trip instead of one tool call per step. Normal profile is 63 + 2 = 65
+tools; the ChatGPT profile stays at 60 and never sees these.
+
+| Tool | Annotations (readOnly/openWorld/destructive) | Purpose |
+|---|---|---|
+| `searchLocalFalconTools` | true/false/false | Name, title, flags and one-line summary per tool; `query`/`names` filter; `detail: "full"` adds the description and argument JSON Schema (same `toJsonSchemaCompat` conversion as `tools/list`). |
+| `executeLocalFalconCode` | false/true/true | Runs `code` as an async function body in a fresh QuickJS runtime. `lf.<tool>(args)` (alias `localfalcon`) returns the tool's parsed JSON text; `console.*` is captured; `await sleep(ms)` ≤ 30 s. Returns `{ result, logs, toolCalls, truncated?, error?: { kind, message, stack? } }`. |
+
+**Registry.** `registerTool`/`registerProfileAppTool` in `server.ts` record every
+registration (`toolRegistry`: name, description, annotations, shared schema shape, and the
+*recorded* handler) and `registerCodeModeTools()` in `codeMode.ts` is called last with that
+map, snapshotting it so the meta-tools never bridge to themselves. A bridged call validates
+with `z.object(shape).safeParseAsync` (the coercions and defaults `tools/call` applies), then
+runs the recorded handler with the executing call's `ctx` plus a signal that ends with the
+execution; `_meta` (the report widget payload) is dropped and only text content reaches the
+script. `isError` becomes a rejected `ToolError` in the VM. The GBP gate is untouched: from
+code, a destructive operation returns the `confirmation_required` preview as its value, and
+the token works on the follow-up call because the gate is per session.
+
+**The tool names must never appear as `registerTool("…"` literals in `server.ts`.**
+`skillsCompliance.test.ts` regex-scans that file to enumerate the ChatGPT profile.
+
+**Sandbox (`codeSandbox.ts`, no MCP imports).** `quickjs-emscripten` 0.32, sync WASM
+variant. Host promises are bridged with `context.newPromise()`; the runtime's pending jobs are
+pumped after every host completion, which is the entire scheduler. Facts that shaped it, all
+measured on Node 22 and Bun 1.4:
+
+| Fact | Consequence |
+|---|---|
+| QuickJS's `setMemoryLimit` does not stop string/array growth in this build (an 8 MB limit let a script reach 1 GB; OOM only fired when the engine refused to grow at ~2 GB). | The cap is the execution's own `WebAssembly.Memory` maximum (`newVariant(RELEASE_SYNC, { wasmMemory })`). Growth past it is a catchable `InternalError: out of memory`. Minimum 16 MB, the module's initial memory. |
+| Above ~96 KB of QuickJS stack the host stack overflows first, which throws on the host side mid-evaluation and leaves the runtime unfreeable (the `JS_FreeRuntime` assertion aborts the WASM instance). | Default stack 48 KB, max 64. A host-side throw during `evalCode`/`executePendingJobs` marks the runtime *poisoned*: it is dropped with its module, never disposed. |
+| Runtimes in one module share linear memory that never shrinks, and an aborted instance is unusable. | One module instance per execution (3–7 ms). |
+| The interrupt handler only fires while QuickJS executes, never while the VM idles on a host promise. | Wall clock is a `Promise.race` against a timer; the handler enforces the deadline, the CPU budget and client aborts inside hot loops. An interrupt is uncatchable by script code. |
+| The VM runs on the main thread. | `CODE_MODE_CPU_MS` (default 10 s) bounds how long one execution can stall other sessions; `CODE_MODE_MAX_CONCURRENT` (default 4) queues the rest. |
+
+Teardown order: mark finished (late completions become no-ops) → clear timers → abort the
+bridged signal → remove the interrupt handler → dispose unsettled deferreds → context →
+runtime. When the interrupt rejects the script's promise *and* a stop reason is recorded, the
+settled handle is still disposed; forgetting that was the leak behind the `gc_obj_list`
+assertion.
+
+Limits (`resolveSandboxLimits`, clamped): `CODE_MODE_TIMEOUT_MS` 60000 (per-call `timeoutMs`
+up to 600000), `CODE_MODE_CPU_MS` 10000, `CODE_MODE_MEMORY_LIMIT_MB` 64, `CODE_MODE_MAX_TOOL_CALLS`
+50, `CODE_MODE_MAX_OUTPUT_KB` 200, `CODE_MODE_MAX_STACK_KB` 48, `CODE_MODE_MAX_CONCURRENT` 4.
+
 ## Tool Annotations
 
 Every registered tool declares readOnlyHint, openWorldHint, and destructiveHint explicitly. Annotations describe behavior; they do not enforce authorization or replace user confirmation.
@@ -617,6 +666,8 @@ npm run docker:run
 | `INITIAL_RETRY_DELAY_MS` | `1000` | localfalcon.ts |
 | `RATE_LIMIT_MAX_REQUESTS` | `5` | localfalcon.ts |
 | `RATE_LIMIT_WINDOW_MS` | `1000` | localfalcon.ts |
+| `SANDBOX_DEFAULTS` | 60 s wall clock, 10 s CPU, 64 MB, 48 KB stack, 50 tool calls, 200 KB result, 64 KB logs | codeSandbox.ts — code mode limits, each overridable by `CODE_MODE_*` |
+| `SANDBOX_MAX_TIMEOUT_MS` | `600000` | codeSandbox.ts — ceiling for a call's own `timeoutMs` |
 
 ## File Reference
 
@@ -627,6 +678,8 @@ npm run docker:run
 | `localfalcon.ts` | API client — fetch functions, rate limiter, retry logic, types |
 | `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token |
 | `feedbackScreenshots.ts` | Validates feedback screenshots (ChatGPT uploads, STDIO paths, base64) into data URIs; public-address-only downloads |
+| `codeMode.ts` | Code mode meta-tools (`searchLocalFalconTools`, `executeLocalFalconCode`) and the registry entry type; bridges script calls to recorded handlers |
+| `codeSandbox.ts` | QuickJS WebAssembly sandbox — per-execution module with a hard memory cap, promise bridge, CPU/wall-clock/stack limits, concurrency gate |
 | `eventStore.ts` | Bounded resumability buffer — replaces the SDK's unbounded example store |
 | `requestSource.ts` | Resolves which client is calling; carries it in AsyncLocalStorage for `request_source` |
 | `oauth/` | OAuth 2.1 implementation (authorization, tokens, PKCE, client registration) |
