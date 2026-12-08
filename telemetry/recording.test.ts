@@ -24,7 +24,7 @@ const { getServer } = await import("../server");
 const { runWithRequestSource } = await import("../requestSource");
 const recorderModule = await import("./recorder");
 const { startRecorder, setRecorderForTests } = recorderModule;
-const { RECORDED_TOOL } = await import("./wrap");
+const { RECORDED_TOOL, apiErrorCode } = await import("./wrap");
 type Live = Awaited<ReturnType<typeof startRecorder>>;
 
 const API_KEY = "fixture-secret-key-do-not-store";
@@ -53,12 +53,12 @@ afterEach(async () => {
   requests.length = 0;
 });
 
-async function startLive(): Promise<{ live: Live; sql: CaptureSql }> {
+async function startLive(bodySampleRate = 1): Promise<{ live: Live; sql: CaptureSql }> {
   const sql = new CaptureSql();
   const live = await startRecorder(
     {
       databaseUrl: "postgres://unused", fingerprintSalt: "recording-test-salt-0123", serverVersion: "test", instance: "test",
-      budgetBytes: 64 * 1024 * 1024, largeBodyBytes: 4 * 1024 * 1024, flushMs: 60_000, bodySampleRate: 1,
+      budgetBytes: 64 * 1024 * 1024, largeBodyBytes: 4 * 1024 * 1024, flushMs: 60_000, bodySampleRate,
       settingsPollMs: 60_000, healthMs: 60_000,
     },
     { connect: () => sql as any },
@@ -129,7 +129,7 @@ describe("a recorded tool call", () => {
     expect(toolCall[7]).toBe("ok");
     expect(Buffer.isBuffer(toolCall[5])).toBe(true);
 
-    const [apiCall] = sql.rows("api_calls", 14);
+    const [apiCall] = sql.rows("api_calls", 15);
     expect(apiCall[2]).toBe(toolCall[0]); // tool_call_id
     expect(apiCall[4]).toBe("POST");
     expect(apiCall[5]).toBe("/v1/reports/");
@@ -168,7 +168,7 @@ describe("a recorded tool call", () => {
     await client.callTool({ name: "listLocalFalconScanReports", arguments: {} });
     await settle();
     await live.flush(2_000);
-    const calls = sql.rows("api_calls", 14);
+    const calls = sql.rows("api_calls", 15);
     expect(calls.map((c) => c[10])).toEqual([1, 2]);
     expect(calls.map((c) => c[6])).toEqual([503, 200]);
     // The 503 body was read by the MCP's own error path (res.text()), and is kept.
@@ -195,7 +195,7 @@ describe("a recorded tool call", () => {
     await Promise.all(Array.from({ length: 7 }, () => client.callTool({ name: "listLocalFalconScanReports", arguments: {} })));
     await settle();
     await live.flush(2_000);
-    const waits = sql.rows("api_calls", 14).map((c) => c[9] as number);
+    const waits = sql.rows("api_calls", 15).map((c) => c[9] as number);
     expect(waits).toHaveLength(7);
     expect(waits.filter((w) => w >= 500).length).toBeGreaterThanOrEqual(1);
     expect(waits.filter((w) => w < 100).length).toBeGreaterThanOrEqual(4);
@@ -242,5 +242,43 @@ describe("a recorded tool call", () => {
     await live.flush(2_000);
     // In-memory transports have no session id, so there is no sessions row to write.
     expect(sql.rows("sessions", 17)).toHaveLength(0);
+  });
+});
+
+// After the rate-limiter timing test above, so these calls don't use up its 5-per-second window.
+describe("LF.api error codes", () => {
+  test("an LF.api error keeps its code_desc and GBP reason as error_code, even when the body isn't sampled", async () => {
+    const { live, sql } = await startLive(0);
+    responses = [{ status: 400, body: { code: 400, code_desc: "GBP_NOT_LINKED", gbp_link_status: "no_permission", success: false, message: "When this user signed in with Google..." } }];
+    const { client } = await connect("normal");
+    await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJtest" } });
+    await settle();
+    await live.flush(2_000);
+    const [apiCall] = sql.rows("api_calls", 15);
+    expect(apiCall[5]).toBe("/v2/gbp/location/");
+    expect(apiCall[6]).toBe(400);
+    expect(apiCall[7]).toBeNull(); // error: transport failures only
+    expect(apiCall[12]).toBeNull(); // response body not sampled, so not kept
+    expect(apiCall[14]).toBe("GBP_NOT_LINKED:no_permission");
+  });
+
+  test("successful calls carry no error_code, and unsampled ones still record at once", async () => {
+    const { live, sql } = await startLive(0);
+    responses = [{ status: 200, body: { success: true, data: { reports: [], count: 0 } } }];
+    const { client } = await connect("normal");
+    await client.callTool({ name: "listLocalFalconScanReports", arguments: {} });
+    await settle();
+    await live.flush(2_000);
+    const [apiCall] = sql.rows("api_calls", 15);
+    expect(apiCall[6]).toBe(200);
+    expect(apiCall[12]).toBeNull();
+    expect(apiCall[14]).toBeNull();
+  });
+
+  test("apiErrorCode reads code_desc and the GBP reason, and ignores bodies that aren't LF.api JSON", () => {
+    expect(apiErrorCode(JSON.stringify({ code_desc: "GBP_NOT_LINKED", gbp_link_status: "not_managed" }))).toBe("GBP_NOT_LINKED:not_managed");
+    expect(apiErrorCode(JSON.stringify({ code_desc: "GBP_REAUTH_REQUIRED" }))).toBe("GBP_REAUTH_REQUIRED");
+    expect(apiErrorCode(JSON.stringify({ success: false, message: "busy" }))).toBeUndefined();
+    expect(apiErrorCode("<html>502 Bad Gateway</html>")).toBeUndefined();
   });
 });

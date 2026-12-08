@@ -91,8 +91,8 @@ const SPECS: Record<RowTable, { head: string; casts: string[]; tail: string }> =
     tail: " on conflict do nothing",
   },
   api_calls: {
-    head: "insert into api_calls (id, at, tool_call_id, session_id, method, path, status, error, duration_ms, queue_wait_ms, attempt, request_sha, response_sha, response_bytes) values ",
-    casts: ["uuid", "timestamptz", "uuid", "text", "text", "text", "int", "text", "int", "int", "smallint", "bytea", "bytea", "int"],
+    head: "insert into api_calls (id, at, tool_call_id, session_id, method, path, status, error, duration_ms, queue_wait_ms, attempt, request_sha, response_sha, response_bytes, error_code) values ",
+    casts: ["uuid", "timestamptz", "uuid", "text", "text", "text", "int", "text", "int", "int", "smallint", "bytea", "bytea", "int", "text"],
     tail: " on conflict do nothing",
   },
   events: {
