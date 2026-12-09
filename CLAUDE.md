@@ -701,6 +701,7 @@ npm run docker:run
 | Constant | Value | Location |
 |---|---|---|
 | `DEFAULT_LIMIT` | `"10"` | server.ts — page size sent when a list tool's `limit` is omitted |
+| `MAX_TOOL_INPUT_ELEMENTS` | `5000` | server.ts — most array items plus object keys in one tool call's arguments (the SDK's `maxToolInputElements`); a call over it is refused before its schema or handler runs |
 | `DEFAULT_TIMEOUT_MS` | `30000` | localfalcon.ts |
 | `LONG_OPERATION_TIMEOUT_MS` | `60000` | localfalcon.ts |
 | `MAX_RETRIES` | `3` | localfalcon.ts |

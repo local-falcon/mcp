@@ -35,6 +35,23 @@ dotenv.config({ path: ".env.local" });
 
 const DEFAULT_LIMIT = "10"
 
+// The most array items and object keys one tools/call may carry in its arguments.
+// The SDK counts every array item and every object key, at any depth, across the
+// whole arguments object (strings and numbers add nothing), and refuses a call
+// over the limit before the arguments reach the tool's schema or its handler.
+//
+// Without it, a request that fits the 100 KB body limit can still carry about
+// 34,000 elements: validating them, and building a schema error for each bad one,
+// costs memory out of proportion to the request (GHSA-46jr-4wx8-v453,
+// GHSA-mrhx-c7xc-m3w5).
+//
+// The largest calls a real account makes are far smaller: a 500-location campaign
+// with every location overridden is about 3,000 elements (six per location), 300
+// Business Profile services with a description and a price about 2,400, and 150
+// attributes about 2,000. A campaign that fits the body limit cannot pass about
+// 4,500.
+export const MAX_TOOL_INPUT_ELEMENTS = 5000;
+
 // Platforms a campaign can scan. 'native' is each location's own map platform
 // (Google, or Apple for Apple listings). The campaign runner silently drops any
 // other value, so they are rejected here instead.
@@ -379,7 +396,10 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
 9. **Feedback:** Use submitLocalFalconFeedback only when the user asks to send feedback, report a bug, or request a feature. **Before submitting, always ask whether they have screenshots to attach.** Screenshots are optional, up to 5, and the tool description explains how to provide them. Draft the subject and message, show them to the user, and submit once they're happy with it. Never file reports on your own initiative, for example because a tool call failed. Use listLocalFalconFeedback and getLocalFalconFeedback to check the status of what they've sent.
     `
   },
-  { capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } } as any }
+  {
+    capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } } as any,
+    maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
+  }
   );
 
   // Log what each client negotiated. Elicitation support decides which approval
