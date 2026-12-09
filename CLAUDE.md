@@ -50,6 +50,11 @@ oauth/            → OAuth 2.1 authorization server (routes, provider, config, 
   saving a location, account info, reviews analysis and every Business Profile call (`gbpRequest`)
   parse the reply outside the callback, so a 5xx there is reported, not retried. Their network
   errors are still retried.
+- **Business Profile calls that add something are sent once:** `create-post`, `create-media`,
+  `create-link` and `add-services` (`GBP_SEND_ONCE` in `localfalcon.ts`). A retry after a dropped
+  connection could publish the same post, photo, link or service twice. A transport failure there
+  is reported as "result is unknown, check the profile before trying again". Updates, deletes,
+  review replies and reads keep the shared retry.
 - **Never retried:** `runLocalFalconScan`, `runLocalFalconCampaign`, `submitLocalFalconFeedback`
   and `searchForLocalFalconBusinessLocation`. Each calls `fetchWithTimeout` once, because a
   request that failed after it left may already have been acted on: a scan or campaign run spends
