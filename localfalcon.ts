@@ -350,7 +350,23 @@ export function isTimeoutError(error: unknown): boolean {
 //   - Non-JSON error body (e.g., reviewsAnalysis plain text): pass through with a
 //     generic "Local Falcon API error" prefix and status.
 //   - Unknown/5xx: generic fallback with status + server message.
-export type LocalFalconApiError = Error & { status: number; serverMessage?: string };
+//
+// LF.api's machine-readable reason (`code_desc`, or the older `error` field) and,
+// for Business Profile calls, `gbp_link_status` ride along as codeDesc and
+// gbpLinkStatus. They do not change the message, with one exception:
+//   - GBP_NOT_LINKED: LF.api's message already says what is wrong and what fixes
+//     it, so it is passed through alone instead of inside "Invalid request (400)".
+// Everything else keeps its wording because isRetryableError and the heatmap's
+// isPermissionError match on that text.
+export type LocalFalconApiError = Error & {
+  status: number;
+  serverMessage?: string;
+  codeDesc?: string;
+  gbpLinkStatus?: string;
+};
+
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
 export function parseApiError(status: number, errorBody: string | any): LocalFalconApiError {
   let parsed: any = null;
@@ -372,10 +388,17 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
   const serverSuffix = serverMessage ? ` (Server: ${serverMessage})` : '';
 
   const effectiveStatus = serverCode || status;
-  // The composed message is unchanged; status and server message ride along so a
-  // caller can branch on what LF.api actually said without re-parsing the text.
+  // LF.api sends code_desc:false when it has no code, hence strings only.
+  const codeDesc = nonEmptyString(parsed?.code_desc) ?? nonEmptyString(parsed?.error);
+  const gbpLinkStatus = nonEmptyString(parsed?.gbp_link_status);
+  // Status, server message and LF.api's own code ride along so a caller can
+  // branch on what LF.api actually said without re-parsing the text.
   const withDetail = (error: Error): LocalFalconApiError =>
-    Object.assign(error, { status: effectiveStatus, serverMessage });
+    Object.assign(error, { status: effectiveStatus, serverMessage, codeDesc, gbpLinkStatus });
+
+  if (codeDesc === 'GBP_NOT_LINKED' && serverMessage) {
+    return withDetail(new Error(serverMessage));
+  }
 
   if (effectiveStatus === 404) {
     return withDetail(new Error(
