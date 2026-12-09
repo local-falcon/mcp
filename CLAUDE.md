@@ -5,7 +5,7 @@
 This is the **Local Falcon MCP Server** (`@local-falcon/mcp`), a Model Context Protocol server that wraps the [Local Falcon API](https://docs.localfalcon.com). It enables AI agents to run geo-grid rank tracking scans, retrieve reports, manage campaigns, monitor Google Business Profiles, and analyze competitive positioning across AI search platforms, Google Maps, and Apple Maps.
 
 **Package:** [`@local-falcon/mcp`](https://www.npmjs.com/package/@local-falcon/mcp) (npm)
-**Version:** 1.4.22
+**Version:** 1.4.23
 **License:** MIT
 **Runtime:** Node.js 20+
 **Language:** TypeScript (strict mode)
@@ -34,10 +34,28 @@ oauth/            → OAuth 2.1 authorization server (routes, provider, config, 
 | Component | Details |
 |---|---|
 | Rate Limiter | Sliding window, 5 requests per 1000ms |
-| Retry | Exponential backoff, 3 retries, 1s initial delay. Retries on network errors, timeouts, 5xx responses |
+| Retry | `withRetry`: up to 3 retries, waiting 1 s, 2 s, then 4 s. `isRetryableError` retries an error whose message contains `network`, `timeout` or `API error: 5`. See "What is retried" below |
 | Timeout | 30s default (`DEFAULT_TIMEOUT_MS`), 60s for long operations (`LONG_OPERATION_TIMEOUT_MS`) |
 | JSON Parsing | `safeParseJson()` helper with error logging |
 | Attribution | `request_source` stamped on every API call — see below |
+
+### What is retried
+
+- **Network errors** (message contains `network`): retried by every function that uses `withRetry`.
+- **Timeouts are not retried.** `fetchWithTimeout` reports one as `Request timed out after Nms`,
+  which contains none of the three markers. A timed-out request may have reached the API.
+- **5xx replies** are retried only where the reply is parsed inside the `withRetry` callback, so
+  that the `Local Falcon API error: 5xx` error is thrown inside it: the report, list, Knowledge
+  Base and On-Demand reads. Campaign create/update/pause/resume/reactivate, Falcon Guard actions,
+  saving a location, account info, reviews analysis and every Business Profile call (`gbpRequest`)
+  parse the reply outside the callback, so a 5xx there is reported, not retried. Their network
+  errors are still retried.
+- **Never retried:** `runLocalFalconScan`, `runLocalFalconCampaign`, `submitLocalFalconFeedback`
+  and `searchForLocalFalconBusinessLocation`. Each calls `fetchWithTimeout` once, because a
+  request that failed after it left may already have been acted on: a scan or campaign run spends
+  credits, a submission emails the team, and each submitted search costs 2 credits. The failure
+  is reported instead. The On-Demand fallback in `getLocalFalconGoogleBusinessLocations` uses
+  the same search function.
 
 ### Request Source Attribution
 
@@ -791,3 +809,55 @@ ChatGPT's OAuth dialog enters an infinite React render loop in normal Chrome ses
 ### Error Handling in Tool Responses
 
 ChatGPT-facing Local Falcon failures are normalized for both non-2xx responses and HTTP-200 payloads with `success:false`. Do not return raw upstream commerce HTML, purchase/checkout links, or upgrade prompts. Use authoritative credit requirements/balances only when present; otherwise use the neutral insufficient-credit fallback. Normal-profile behavior is preserved.
+
+**A refusal is always an error.** Every case below returns `isError`, and `gbpRequest` throws for
+every refusal: the six Business Profile write tools return what it returns after the approval gate
+has passed, so a normal result would make a refused edit look done.
+
+**Error text is load-bearing.** `isRetryableError` (`localfalcon.ts`) and the heatmap's
+`isPermissionError` (`ui/geogrid-heatmap/report-loader.ts`) match on message wording. Change
+wording only for a named case, and keep the tests that pin the old markers.
+
+**Normal profile (`parseApiError`, `localfalcon.ts`).** LF.api's machine-readable reason
+(`code_desc`, or the older `error` field) and `gbp_link_status` ride on the error as `codeDesc`
+and `gbpLinkStatus`. The message changes only for these cases, checked in this order:
+
+| Case | Message |
+|---|---|
+| `code_desc` `GBP_QUOTA_EXCEEDED`, any status | Google is limiting requests; wait about a minute |
+| `GBP_NOT_LINKED` | LF.api's own message alone. For `gbp_link_status` `not_managed`, `no_google` or `importing`, `gbpRequest` appends "This is expected, not a fault: …" |
+| `GBP_REAUTH_REQUIRED` carrying LF.api's reconnect guidance ("needs to be reconnected") | That guidance alone |
+| 403 whose message is about credits | `Not enough credits. ` + the message |
+| 429 naming a per-day or per-hour limit | `Limit reached. ` + the message |
+| Anything else | Unchanged: `Invalid request (400). (Server: …)`, `Access denied. …`, `Local Falcon API error: 5xx …` |
+
+`GBP_PERMISSION_DENIED`, `GBP_INVALID_REQUEST`, `GBP_REQUEST_FAILED`, and `GBP_REAUTH_REQUIRED`
+with Google's own text, keep the unchanged wording: their messages are Google's raw text or
+one-line validation messages, not guidance.
+
+Other named cases:
+- **A reply that is not JSON** (`unreadableReplyError`): 500 and above says "Local Falcon had a
+  temporary problem (HTTP n)"; 400 to 499 says the reply "could not be read (HTTP n)"; below 400
+  no HTTP error is claimed.
+- **`getLocalFalconGuardReport` 404**: says the location is not monitored by Falcon Guard and
+  names the tools that help, instead of the report-key text.
+- **`saveLocalFalconBusinessLocationToAccount`**: failures surface as errors with their own
+  message. `error` `MISSING_NAME` / `MISSING_LAT` / `MISSING_LNG` (which LF.api words as a
+  permission problem) says what an Apple location needs.
+- **Business search** (`withSavedMatchNote`): when `data.true_count` is above `data.count`, the
+  reply gains `already_saved_matches` and a note that those matches are already saved. This is a
+  normal result, not an error. The 2-credit charge is by design and is not changed.
+
+**ChatGPT profile (`neutralFailure`, `chatgptPolicy.ts`).** The raw reply is classified before the
+API client builds its own error. Machine-readable fields are read first, so wording inside a
+message cannot route a refusal to the wrong sentence:
+
+1. `code_desc` `GBP_NOT_LINKED`: one of four neutral texts chosen by `gbp_link_status`.
+2. `code_desc` `GBP_QUOTA_EXCEEDED`: Google is limiting requests; wait about a minute.
+3. `error` `MISSING_NAME` / `MISSING_LAT` / `MISSING_LNG`: what an Apple location needs.
+4. Otherwise by the text of the reply, in this order: credit shortfall, per-day or per-hour
+   limit, entitlement, rate limit, not found, not authorized, could not be confirmed (timeouts),
+   generic. LF.api's `parameters` echo of the request is left out of that text, so a search term
+   or message containing "plan" or "per hour" cannot choose the sentence.
+
+New ChatGPT text adds no plan, pricing, upgrade or purchase wording.
