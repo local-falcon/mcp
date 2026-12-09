@@ -46,6 +46,14 @@ export function textError(message: string): CallToolResult {
 function failureText(value: unknown): string {
   if (value instanceof Error) return value.message;
   if (typeof value === "string") return value;
+  // LF.api echoes the request back as `parameters`. That is the caller's own
+  // text (a search term, a feedback message), not the reason for the failure,
+  // so a word in it such as "plan" or "per hour" must not pick the sentence.
+  // Everything else in the body is still read.
+  if (value && typeof value === "object" && !Array.isArray(value) && "parameters" in value) {
+    const { parameters: _requestEcho, ...rest } = value as Record<string, unknown>;
+    value = rest;
+  }
   // Inspect failure metadata only; never include it verbatim in the final error.
   return JSON.stringify(value) ?? "";
 }

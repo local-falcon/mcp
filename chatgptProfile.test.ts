@@ -781,3 +781,41 @@ describe("ChatGPT limits are not entitlements", () => {
     expect(textOf(result)).toBe("Local Falcon could not complete this request. Check the requested parameters and account access.");
   });
 });
+
+// LF.api echoes the request back as `parameters`. Those are the caller's own words
+// (a search term, a feedback message), not the reason for the failure, so they
+// must not choose which sentence the user gets.
+describe("ChatGPT failure text ignores the echoed request parameters", () => {
+  const GENERIC = "Local Falcon could not complete this request. Check the requested parameters and account access.";
+  const ENTITLEMENT = "Your current Local Falcon account does not include the entitlement required for this action, so it was not run. For information about available Local Falcon plans and credit entitlements, see https://www.localfalcon.com/pricing.";
+  const search = (client: Client, term: string) =>
+    client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term, platform: "google" } });
+
+  for (const [word, term] of [["plan", "Floor Plan Studio"], ["upgrade", "Kitchen Upgrade Co"], ["per hour", "Bikes per hour rental"], ["404", "Area 404 Coffee"], ["not enough credits", "not enough credits cafe"]]) {
+    test(`"${word}" only inside parameters does not select a sentence`, async () => {
+      const client = await connect("chatgpt");
+      responseStatus = 400;
+      responseBody = { code: 400, code_desc: false, success: false, message: "The search could not be completed.", parameters: { term, platform: "google" }, data: [] };
+      const result = await search(client, term);
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe(GENERIC);
+    });
+  }
+
+  test("the same for an HTTP 200 reply with success:false", async () => {
+    const client = await connect("chatgpt");
+    responseBody = { code: 200, success: false, message: "The search could not be completed.", parameters: { term: "Floor Plan Studio" } };
+    const result = await search(client, "Floor Plan Studio");
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(GENERIC);
+  });
+
+  test("the reason in the message still decides, whatever the parameters say", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 403;
+    responseBody = { code: 403, success: false, message: "Your plan does not include this feature.", parameters: { term: "Coffee" } };
+    expect(textOf(await search(client, "Coffee"))).toBe(ENTITLEMENT);
+    responseBody = { code: 403, success: false, message: "You do not have enough credits.", parameters: { term: "Floor Plan Studio" }, required_credits: 2, available_credits: 1 };
+    expect(textOf(await search(client, "Floor Plan Studio"))).toBe("This action requires 2 existing Local Falcon credits. Your account currently has 1 available credits, so the action was not run.");
+  });
+});
