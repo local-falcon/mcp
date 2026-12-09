@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@local-falcon/mcp"><img src="https://img.shields.io/npm/v/@local-falcon/mcp.svg" alt="npm version"></a>
   <a href="https://github.com/local-falcon/mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
-  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node.js"></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg" alt="Node.js"></a>
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.8-blue.svg" alt="TypeScript"></a>
   <a href="https://www.localfalcon.com"><img src="https://img.shields.io/badge/Local%20Falcon-Website-red" alt="Local Falcon"></a>
   <a href="https://docs.localfalcon.com"><img src="https://img.shields.io/badge/API%20Docs-docs.localfalcon.com-green" alt="API Docs"></a>
@@ -39,7 +39,7 @@
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) (install the LTS version)
+- [Node.js](https://nodejs.org/) 20 or newer (install the LTS version)
 
 ## Authentication
 
@@ -152,7 +152,7 @@ For Windows:
 
 ## MCP Apps
 
-The server includes an interactive [MCP Apps](https://modelcontextprotocol.io/specification/2025-03-26/server/utilities/apps) widget that renders inside supported AI clients (Claude, ChatGPT).
+The server includes an interactive [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) widget that renders inside supported AI clients (Claude, ChatGPT).
 
 ### Geo-Grid Heatmap
 
@@ -181,7 +181,7 @@ The ChatGPT profile is an existing-account integration. It may use existing acco
 
 1. Deploy the reviewed MCP code to the existing service and use the same `https://mcp.localfalcon.com` URL for ChatGPT and other clients.
 2. Verify authenticated `tools/list` with ChatGPT-attributed and other-client sessions against the expected profiles. Confirm that the three excluded tools cannot be called directly from ChatGPT sessions.
-3. **Submission gate:** Pia must deploy and verify the remaining scheduled-campaign no-Auto-Recharge protection in LF.api/LF.internal before final OpenAI submission. MCP response filtering and profile selection do not themselves prove backend charge isolation.
+3. **Backend dependency:** the ChatGPT plugin is approved and live (since 2026-10-15), so there is no pending OpenAI submission and this applies to the live plugin. Keeping Auto Recharge from firing for ChatGPT-driven work, scheduled campaigns included, is enforced in LF.api/LF.internal, not here. MCP response filtering and profile selection do not themselves prove backend charge isolation.
 4. Shaun/Pia must review and deploy the separate LF.app OAuth entitlement wording changes. They are not deployed with the MCP service.
 
 These are deployment instructions, not a record of production changes. The implementation work does not change production infrastructure or deploy either application.
@@ -300,7 +300,7 @@ Act on the **live** Google Business Profile behind a location, not on Local Falc
 
 #### Destructive GBP actions require the user's approval
 
-Deleting a post, media item, review reply or action link, wholesale-replacing services, setting attributes, and marking a profile `CLOSED_PERMANENTLY` are gated by the server before anything is sent to Google. In clients that support MCP elicitation, the server shows the user an approval dialog and proceeds only on an explicit accept. If the dialog is not answered within a few seconds, or cannot be delivered, the tool falls back to the token flow described next, and an unanswered dialog is never treated as approval. In other clients the tool first returns a `confirmation_required` preview describing the exact operation, with a single-use `confirmationToken` that expires after 10 minutes; the AI must show that preview to the user and call the tool again with identical arguments plus the token only after the user approves. A token issued for different arguments, already used, or expired is refused. The API's own literal confirmation tokens are still supplied by the server once approval is obtained.
+Deleting a post, media item, review reply or action link, wholesale-replacing services, setting attributes, and marking a profile `CLOSED_PERMANENTLY` are gated by the server before anything is sent to Google. In clients that support MCP elicitation, the server shows the user an approval dialog and proceeds only on an explicit accept. If the dialog is not answered in time (10 seconds on the hosted server and 45 seconds over STDIO by default), or cannot be delivered, the tool falls back to the token flow described next, and an unanswered dialog is never treated as approval. In other clients the tool first returns a `confirmation_required` preview describing the exact operation, with a single-use `confirmationToken` that expires after 10 minutes; the AI must show that preview to the user and call the tool again with identical arguments plus the token only after the user approves. A token issued for different arguments, already used, or expired is refused. The API's own literal confirmation tokens are still supplied by the server once approval is obtained.
 
 ## Skills
 
@@ -315,12 +315,13 @@ This repo includes two AI skills under `skills/`:
 
 ## For Developers
 
-> **Note:** End users only need [Node.js](https://nodejs.org/) (LTS) and npm to install and run this server. The instructions below are for contributors and developers working on the source code.
+> **Note:** End users only need [Node.js](https://nodejs.org/) 20 or newer (LTS) and npm to install and run this server. The instructions below are for contributors and developers working on the source code.
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 18+ (LTS recommended)
+- [Node.js](https://nodejs.org/) 20+ (LTS recommended)
 - npm (included with Node.js)
+- [Bun](https://bun.sh/), for `npm run start*`, `npm run inspector` and `npm test`: these scripts call `bun`
 
 ### Build
 

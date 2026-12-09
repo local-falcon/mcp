@@ -7,7 +7,7 @@ This is the **Local Falcon MCP Server** (`@local-falcon/mcp`), a Model Context P
 **Package:** [`@local-falcon/mcp`](https://www.npmjs.com/package/@local-falcon/mcp) (npm)
 **Version:** 1.4.22
 **License:** MIT
-**Runtime:** Node.js 18+
+**Runtime:** Node.js 20+
 **Language:** TypeScript (strict mode)
 
 ## Architecture
@@ -631,8 +631,9 @@ mcpb pack . local-falcon-mcp.mcpb      # Create .mcpb bundle
 ## Development
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 20+ (the locked `marked`, `@modelcontextprotocol/ext-apps` and `@hono/node-server` require it; `package.json` `engines` and `manifest.json` say the same)
 - TypeScript 5.8+
+- Bun, for the `start*`, `inspector` and `test` scripts (they call `bun`). The built `dist/index.js` runs on Node alone.
 
 ### Setup
 ```bash

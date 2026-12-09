@@ -49,6 +49,9 @@
   "author": "Local Falcon <account@localfalcon.com> (https://www.localfalcon.com)",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "~1.2.2",
     "@modelcontextprotocol/sdk": "^1.31.0",
