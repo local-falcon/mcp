@@ -94,11 +94,32 @@ function gbpNotLinkedText(value: unknown): string | undefined {
   }
 }
 
+const GBP_QUOTA = "Google is limiting requests for Business Profile data right now. Wait about a minute before trying again.";
+const APPLE_LOCATION_FIELDS = "Apple locations need a name, latitude and longitude. Pass name, lat and lng from the search result.";
+const APPLE_LOCATION_MISSING_FIELD = new Set(["MISSING_NAME", "MISSING_LAT", "MISSING_LNG"]);
+
+/**
+ * Two more refusals whose reason is only in a machine-readable field of the raw
+ * body, where the message would send them to the wrong sentence:
+ *   - `code_desc: "GBP_QUOTA_EXCEEDED"`: Google's own quota. Its message is
+ *     Google's text and varies.
+ *   - `error: "MISSING_NAME" | "MISSING_LAT" | "MISSING_LNG"`: LF.api refusing to
+ *     save an Apple location that lacks one of them. Its message is a generic
+ *     "no permission" one. Only `/v2/locations/add` sends these codes.
+ */
+function codedRefusalText(value: unknown): string | undefined {
+  if (!value || typeof value !== "object" || value instanceof Error) return undefined;
+  const body = value as { code_desc?: unknown; error?: unknown };
+  if (body.code_desc === "GBP_QUOTA_EXCEEDED") return GBP_QUOTA;
+  if (typeof body.error === "string" && APPLE_LOCATION_MISSING_FIELD.has(body.error)) return APPLE_LOCATION_FIELDS;
+  return undefined;
+}
+
 export function neutralFailure(value: unknown): CallToolResult {
   if (value instanceof ChatGptApiFailure) return value.result;
   // First, so wording inside LF.api's message cannot route it to another branch.
-  const notLinked = gbpNotLinkedText(value);
-  if (notLinked) return textError(notLinked);
+  const coded = gbpNotLinkedText(value) ?? codedRefusalText(value);
+  if (coded) return textError(coded);
   const detail = failureText(value);
   if (/insufficient.{0,40}credits?|not (?:have )?enough credits?|credits?.{0,40}insufficient|INSUFFICIENT_CREDITS/i.test(detail)) {
     const amounts = creditAmounts(value);

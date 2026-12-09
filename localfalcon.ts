@@ -358,6 +358,11 @@ export function isTimeoutError(error: unknown): boolean {
 //   1. GBP_QUOTA_EXCEEDED (any status): Google's quota, with how long to wait.
 //   2. GBP_NOT_LINKED: LF.api's message already says what is wrong and what fixes
 //      it, so it is passed through alone instead of inside "Invalid request (400)".
+//      The same for GBP_REAUTH_REQUIRED, but only when the message is LF.api's own
+//      reconnect guidance. The code also arrives with Google's raw UNAUTHENTICATED
+//      text, which keeps the old wording. The other Business Profile codes
+//      (GBP_PERMISSION_DENIED, GBP_INVALID_REQUEST, GBP_REQUEST_FAILED, GBP_NOT_FOUND)
+//      carry Google's text or a one-line validation message and are not changed.
 //   3. 403 whose message is about credits: "Not enough credits." + the message,
 //      instead of "Access denied", which reads as a permission problem.
 //   4. 429 whose message names a per-day or per-hour limit: "Limit reached." + the
@@ -370,6 +375,10 @@ export type LocalFalconApiError = Error & {
   codeDesc?: string;
   gbpLinkStatus?: string;
 };
+
+// LF.api's rewrite of "The connected Google account requires reauthorization."
+// (gbp_friendly_message in LF.api src/functions/gbp.php): says where to reconnect.
+const LF_RECONNECT_GUIDANCE = /needs to be reconnected/i;
 
 const nonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
@@ -408,6 +417,9 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
     ));
   }
   if (codeDesc === 'GBP_NOT_LINKED' && serverMessage) {
+    return withDetail(new Error(serverMessage));
+  }
+  if (codeDesc === 'GBP_REAUTH_REQUIRED' && serverMessage && LF_RECONNECT_GUIDANCE.test(serverMessage)) {
     return withDetail(new Error(serverMessage));
   }
   // "insufficient" alone also describes permissions and OAuth scopes, so the

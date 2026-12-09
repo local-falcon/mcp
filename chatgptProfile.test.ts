@@ -772,13 +772,27 @@ describe("ChatGPT limits are not entitlements", () => {
     expect(textOf(result)).toBe("Your existing Local Falcon credit balance is insufficient for this action, so it was not run.");
   });
 
-  test("Google's quota code gets no new ChatGPT text", async () => {
+  test("Google's quota code says to wait, whatever Google's own message says", async () => {
+    const QUOTA = "Google is limiting requests for Business Profile data right now. Wait about a minute before trying again.";
     const client = await connect("chatgpt");
     responseStatus = 400;
-    responseBody = { code: 400, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message: "Quota exceeded." };
-    const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+    // Google's wording varies; "plan" and "401" are here to prove the code is read first.
+    for (const message of ["Quota exceeded.", "Quota exceeded for quota metric 'Requests' of your plan (401)."]) {
+      responseBody = { code: 400, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message, parameters: { place_id: "ChIJ-fixture" }, data: [] };
+      const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe(QUOTA);
+    }
+    expect(QUOTA).not.toMatch(/plan|pricing|upgrade|purchase/i);
+  });
+
+  test("a refused write on Google's quota is an error too", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 400;
+    responseBody = { code: 400, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message: "Quota exceeded.", data: [] };
+    const result = await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { action: "create", placeId: "ChIJ-fixture", summary: "Open late" } });
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toBe("Local Falcon could not complete this request. Check the requested parameters and account access.");
+    expect(textOf(result)).toBe("Google is limiting requests for Business Profile data right now. Wait about a minute before trying again.");
   });
 });
 
