@@ -724,3 +724,44 @@ describe("ChatGPT unreadable replies", () => {
     expect(requests).toHaveLength(1);
   });
 });
+
+// LF.api's daily Business Profile limit message names plans and links to pricing,
+// which used to route it to the entitlement text. A limit is a limit.
+describe("ChatGPT limits are not entitlements", () => {
+  const LIMIT = "Local Falcon's limit for this action has been reached, so it was not run. Wait a while before trying again.";
+  test("a 429 naming both 'per 24 hours' and a plan returns the limit text", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 429;
+    responseBody = { code: 429, code_desc: false, success: false, message: "This account has used its limit of 5 Google Business Profile reads per 24 hours. The limit resets as calls from the last 24 hours age out. Accounts with a Local Falcon plan have no limit: https://www.localfalcon.com/pricing", data: [] };
+    const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(LIMIT);
+    expect(textOf(result)).not.toMatch(/entitlement|plan|pricing|upgrade|purchase/i);
+  });
+
+  test("an entitlement refusal with no limit wording keeps the entitlement text", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 403;
+    responseBody = { code: 403, success: false, message: "Your plan does not include this feature." };
+    const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Your current Local Falcon account does not include the entitlement required for this action, so it was not run. For information about available Local Falcon plans and credit entitlements, see https://www.localfalcon.com/pricing.");
+  });
+
+  test("a credit shortfall that mentions a per-hour figure is still a credit shortfall", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 403;
+    responseBody = { code: 403, success: false, message: "You do not have enough credits. Scans are limited per hour." };
+    const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+    expect(textOf(result)).toBe("Your existing Local Falcon credit balance is insufficient for this action, so it was not run.");
+  });
+
+  test("Google's quota code gets no new ChatGPT text", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 400;
+    responseBody = { code: 400, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message: "Quota exceeded." };
+    const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Local Falcon could not complete this request. Check the requested parameters and account access.");
+  });
+});

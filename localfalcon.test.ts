@@ -557,3 +557,74 @@ describe("unreadableReplyError", () => {
     }
   });
 });
+
+// Three refusals whose generic wording misled: a credit shortfall read as a
+// permission problem, a daily limit as "wait a moment", Google's quota as a bad
+// request. Checked in a fixed order so one cannot swallow another.
+describe("parseApiError: credits, limits and Google's quota say what they are", () => {
+  const QUOTA = "Google is limiting requests for Business Profile data right now. Wait about a minute before trying again; repeating the call immediately will fail the same way.";
+  const DAILY = "This account has used its limit of 5 Google Business Profile reads per 24 hours. The limit resets as calls from the last 24 hours age out. Accounts with a Local Falcon plan have no limit: https://www.localfalcon.com/pricing";
+  const HOURLY = "You have submitted the maximum of 20 feedback entries per hour. Please wait and try again.";
+  const NO_CREDITS = "You do not have enough credits to perform this search. This search requires 2 credits.";
+
+  test("403 about credits: 'Not enough credits.' then the server message", () => {
+    for (const message of [NO_CREDITS, "Insufficient credits for this campaign."]) {
+      const e = parseApiError(403, { code: 403, success: false, message });
+      expect(e.message).toBe(`Not enough credits. ${message}`);
+      expect(e.status).toBe(403);
+      expect(e.serverMessage).toBe(message);
+    }
+  });
+
+  test("429 naming a per-day or per-hour limit: 'Limit reached.' then the server message", () => {
+    for (const message of [DAILY, HOURLY]) {
+      const e = parseApiError(429, JSON.stringify({ code: 429, success: false, message }));
+      expect(e.message).toBe(`Limit reached. ${message}`);
+      expect(e.status).toBe(429);
+    }
+  });
+
+  test("GBP_QUOTA_EXCEEDED under any status: Google's quota, and how long to wait", () => {
+    for (const status of [400, 429, 403, 500]) {
+      const e = parseApiError(status, { code: status, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message: "Quota exceeded for quota metric 'Requests' per hour. Not enough credits." });
+      expect(e.message).toBe(QUOTA);
+      expect(e.codeDesc).toBe("GBP_QUOTA_EXCEEDED");
+      expect(e.status).toBe(status);
+    }
+    // With no server message at all.
+    expect(parseApiError(400, { code: 400, code_desc: "GBP_QUOTA_EXCEEDED" }).message).toBe(QUOTA);
+  });
+
+  test("precedence: a not-linked refusal is not relabelled by words in its message", () => {
+    const message = "Not linked. You have insufficient access; the import runs once per hour.";
+    for (const status of [400, 403, 429]) {
+      expect(parseApiError(status, { code: status, code_desc: "GBP_NOT_LINKED", gbp_link_status: "not_managed", message }).message).toBe(message);
+    }
+  });
+
+  test("a 403 that says 'insufficient' about something other than credits is not relabelled", () => {
+    for (const message of ["Insufficient permissions to view this report.", "Request had insufficient authentication scopes."]) {
+      const e = parseApiError(403, { code: 403, success: false, message });
+      expect(e.message).toBe(`Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope. (Server: ${message})`);
+      expect(isPermissionError(e)).toBe(true);
+    }
+  });
+
+  test("a plain 403 still returns today's 'Access denied…' text", () => {
+    const e = parseApiError(403, { code: 403, success: false, message: "You do not have permission to access this resource." });
+    expect(e.message).toBe("Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope. (Server: You do not have permission to access this resource.)");
+    expect(parseApiError(403, { code: 403 }).message).toBe("Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope.");
+  });
+
+  test("a plain 429 still returns today's 'Rate limit exceeded…' text", () => {
+    expect(parseApiError(429, { code: 429, message: "Too many requests" }).message).toBe("Rate limit exceeded. Wait a moment before retrying. (Server: Too many requests)");
+    expect(parseApiError(429, { code: 429 }).message).toBe("Rate limit exceeded. Wait a moment before retrying.");
+  });
+
+  test("the credit and limit wording applies to their own status only", () => {
+    expect(parseApiError(400, { code: 400, message: NO_CREDITS }).message).toBe(`Invalid request (400). (Server: ${NO_CREDITS})`);
+    expect(parseApiError(403, { code: 403, message: HOURLY }).message).toContain("Access denied.");
+    expect(parseApiError(429, { code: 429, message: NO_CREDITS }).message).toContain("Rate limit exceeded.");
+    expect(parseApiError(503, { code: 503, message: HOURLY }).message).toBe(`Local Falcon API error: 503 (Server: ${HOURLY})`);
+  });
+});

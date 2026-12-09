@@ -353,9 +353,15 @@ export function isTimeoutError(error: unknown): boolean {
 //
 // LF.api's machine-readable reason (`code_desc`, or the older `error` field) and,
 // for Business Profile calls, `gbp_link_status` ride along as codeDesc and
-// gbpLinkStatus. They do not change the message, with one exception:
-//   - GBP_NOT_LINKED: LF.api's message already says what is wrong and what fixes
-//     it, so it is passed through alone instead of inside "Invalid request (400)".
+// gbpLinkStatus. The message changes only for the cases below, checked in this
+// order so that one cannot swallow another:
+//   1. GBP_QUOTA_EXCEEDED (any status): Google's quota, with how long to wait.
+//   2. GBP_NOT_LINKED: LF.api's message already says what is wrong and what fixes
+//      it, so it is passed through alone instead of inside "Invalid request (400)".
+//   3. 403 whose message is about credits: "Not enough credits." + the message,
+//      instead of "Access denied", which reads as a permission problem.
+//   4. 429 whose message names a per-day or per-hour limit: "Limit reached." + the
+//      message, instead of "Wait a moment", which invites an immediate retry.
 // Everything else keeps its wording because isRetryableError and the heatmap's
 // isPermissionError match on that text.
 export type LocalFalconApiError = Error & {
@@ -396,8 +402,22 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
   const withDetail = (error: Error): LocalFalconApiError =>
     Object.assign(error, { status: effectiveStatus, serverMessage, codeDesc, gbpLinkStatus });
 
+  if (codeDesc === 'GBP_QUOTA_EXCEEDED') {
+    return withDetail(new Error(
+      'Google is limiting requests for Business Profile data right now. Wait about a minute before trying again; repeating the call immediately will fail the same way.'
+    ));
+  }
   if (codeDesc === 'GBP_NOT_LINKED' && serverMessage) {
     return withDetail(new Error(serverMessage));
+  }
+  // "insufficient" alone also describes permissions and OAuth scopes, so the
+  // message has to mention credits as well.
+  if (effectiveStatus === 403 && serverMessage &&
+      /enough credits|insufficient/i.test(serverMessage) && /credit/i.test(serverMessage)) {
+    return withDetail(new Error(`Not enough credits. ${serverMessage}`));
+  }
+  if (effectiveStatus === 429 && serverMessage && /per 24 hours|per hour/i.test(serverMessage)) {
+    return withDetail(new Error(`Limit reached. ${serverMessage}`));
   }
 
   if (effectiveStatus === 404) {

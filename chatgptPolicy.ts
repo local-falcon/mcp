@@ -21,6 +21,7 @@ const BLOCKED_KB_IDS = new Set(["15", "16", "23", "37", "57", "81"]);
 export const PRICING_URL = "https://www.localfalcon.com/pricing";
 export const KB_UNAVAILABLE = `This Knowledge Base article is not available through the ChatGPT integration. For general information about Local Falcon plans and entitlements, visit ${PRICING_URL}.`;
 export const INSUFFICIENT_CREDITS = "Your existing Local Falcon credit balance is insufficient for this action, so it was not run.";
+const LIMIT_REACHED = "Local Falcon's limit for this action has been reached, so it was not run. Wait a while before trying again.";
 
 export function normalizeArticleId(id: string | number): string {
   return String(id).trim().replace(/^KB/i, "").replace(/^0+(?=\d)/, "");
@@ -97,13 +98,18 @@ export function neutralFailure(value: unknown): CallToolResult {
       ? `This action requires ${amounts.required} existing Local Falcon credits. Your account currently has ${amounts.available} available credits, so the action was not run.`
       : INSUFFICIENT_CREDITS);
   }
+  // A per-day or per-hour limit is a limit even when LF.api's message goes on to
+  // mention plans (the daily Business Profile limit does), so it is tested first.
+  if (/per 24 hours|per hour/i.test(detail)) {
+    return textError(LIMIT_REACHED);
+  }
   if (/entitlement|subscription|plan|package|upgrade|purchase|checkout|recharge/i.test(detail)) {
     return textError(`Your current Local Falcon account does not include the entitlement required for this action, so it was not run. For information about available Local Falcon plans and credit entitlements, see ${PRICING_URL}.`);
   }
   // Rate limits (e.g. feedback's 20 submissions per hour) are worth naming:
   // the generic message below would invite an immediate, futile retry.
   if (/rate limit|too many|per hour|"code":\s*429|\(429\)/i.test(detail)) {
-    return textError("Local Falcon's limit for this action has been reached, so it was not run. Wait a while before trying again.");
+    return textError(LIMIT_REACHED);
   }
   if (/not found|404|expired|different account/i.test(detail)) {
     return textError("The requested Local Falcon resource is unavailable or is not accessible to this account.");
