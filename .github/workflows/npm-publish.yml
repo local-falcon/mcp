@@ -5,7 +5,28 @@ on:
     types: [published]
 
 jobs:
+  # Stops the release before anything is published if the tag is not exactly
+  # "v" + the version in the version files, or if those files disagree.
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Check the release tag matches the version files
+        run: node scripts/check-versions.mjs --tag "$TAG"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+
   publish:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -32,6 +53,7 @@ jobs:
         run: npm publish --access public
 
   mcpb:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write

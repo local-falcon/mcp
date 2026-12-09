@@ -347,7 +347,7 @@ Only the three separately Stripe-metered On-Demand tools are excluded. Grid gene
 
 Existing-credit use and neutral entitlement information are allowed; purchase, checkout, Auto Recharge, upgrade promotion, and separate monetary charges are not. A neutral informational link to https://www.localfalcon.com/pricing is permitted. Do not add quote infrastructure, KB hashes/allowlists/CMS schema, billing changes, or unrelated refactors.
 
-**Submission dependency:** Pia owns backend Auto Recharge isolation. The remaining scheduled-campaign protection in LF.api/LF.internal must be deployed and verified before final OpenAI submission. This MCP profile and its sanitized responses do not prove that isolation. LF.app's neutral OAuth entitlement messages require separate review/deployment by Shaun/Pia. No production deployment is authorized by this implementation task.
+**ChatGPT must never trigger a charge.** The ChatGPT plugin is approved and live (since 2026-10-15); there is no pending OpenAI submission, and the rules in this section apply to the live plugin. A ChatGPT session may spend existing credits and nothing else. This MCP profile and its sanitized responses do not prove that on their own: keeping Auto Recharge from firing for ChatGPT-driven work, scheduled campaigns included, is enforced in the backend (LF.api/LF.internal, owned by Pia), and LF.app's neutral OAuth entitlement messages are reviewed and deployed separately by Shaun/Pia. A change here that could lead to a charge needs that backend side confirmed first.
 
 ## Valid Enum Values
 
@@ -485,6 +485,12 @@ unused. The `Dockerfile` now sets `NODE_OPTIONS=--max-old-space-size=12288`. Low
 smaller instance, keeping it under the container limit so V8 GCs rather than the kernel
 OOM-killing.
 
+**That flag only applies when the server runs on Node.** Production runs on Bun through Render's
+native runtime, not from the `Dockerfile` (which starts `node /app/dist/index.js`), so the
+`Dockerfile`'s `NODE_OPTIONS` does not apply there. Bun does not honour `--max-old-space-size`,
+and the `heap_size_limit` it returns from `v8.getHeapStatistics()` is its own figure: it does not
+change with the flag and is not the container's memory limit.
+
 **2. Unbounded session count × ~1.3 MB per session.** `getServer()` builds a fresh `McpServer`
 with the normal profile's tool registrations per session, historically measured at ~1.28 MB retained. This cannot be shared:
 `Protocol.connect()` throws *"Already connected to a transport… use a separate Protocol instance
@@ -497,6 +503,10 @@ session, and auto-recovery mints another up to 5×/min/key — while retention w
 | Idle time before a session is swept | 1 h | `SESSION_INACTIVITY_TIMEOUT_MS` |
 | Sweep frequency (must be well under the timeout) | 5 min | `INACTIVITY_CHECK_INTERVAL_MS` |
 | Full request/response body logging | off | `DEBUG_PAYLOAD_LOGGING` |
+
+These are the defaults in `index.ts`. A deployment can override each one through its env var, so
+read the values in force from `/healthz` (`maxSessions`, `sessionInactivityTimeoutMs`) rather than
+assuming the defaults.
 
 Verified by A/B under a 128 MB heap: with the cap disabled the server died of a heap OOM after
 ~81 initializes; with `MAX_SESSIONS=25` it survived 240, plateauing at 25 sessions and 33% heap.
@@ -525,10 +535,13 @@ events per stream in ring buffers (256/stream, 1024/store, oldest-first eviction
 is bounded by the cap rather than by history. Its fill path is currently gated off by
 `enableJsonResponse: true`, so this is closing a latent cliff rather than an active leak.
 
-**`/healthz` reports memory** — `rss`, `heapUsed`, `heapTotal`, `heapLimitMb`,
-`heapUsedPctOfLimit`, `transports`, `maxSessions` and buffered-event totals — and a warning is
-logged above 80% of the heap limit. Previously it reported only uptime and a session count, which
-was not enough to tell a leak from a high baseline.
+**`/healthz` reports memory** — `rssMb`, `heapUsedMb`, `heapTotalMb`, `heapLimitMb`, `externalMb`
+and `heapUsedPctOfLimit` under `memory`, plus `transports`, `maxSessions` and buffered-event
+totals — and a warning is logged above 80% of the heap limit. Previously it reported only uptime
+and a session count, which was not enough to tell a leak from a high baseline. Under Bun,
+`heapLimitMb` is Bun's own figure and not the container's limit (see above), so on the hosted
+server `heapUsedPctOfLimit` and the 80% warning do not show how close the instance is to running
+out of memory. Compare `rssMb` with the instance's memory instead.
 
 **Known gap:** auto-recovery (`attemptSessionRecovery`) currently returns 404 — the private-field
 poke at `_webStandardTransport` no longer suffices under SDK 1.30. Recovery runs and registers the
@@ -544,6 +557,27 @@ this path more than the old 8 h one did. Worth fixing via the SDK's public API.
 | MCPB packaging | `manifest.json` (v0.3 spec) + `.mcpbignore` + `mcpb pack . local-falcon-mcp.mcpb` |
 | OAuth 2.1 | Working end-to-end for remote transports (SSE, HTTP). RFC 8414 / RFC 9728 / RFC 7591 |
 | SKILL.md | AI client integration skill definition in `skills/` with 3 reference files |
+
+### Releasing
+
+A release publishes the npm package and the desktop bundle. It does not deploy the hosted server.
+
+1. Bump the version in all four version files: `package.json` and `package-lock.json`
+   (`npm version <x.y.z> --no-git-tag-version` updates both), `manifest.json` and
+   `.claude-plugin/plugin.json`. Update the **Version** line at the top of this file too; the
+   check does not read it.
+2. Run `node scripts/check-versions.mjs`. It exits 1 and names any file that disagrees. CI
+   (`.github/workflows/ci.yml`) runs the same check on every pull request.
+3. Merge to `main`.
+4. Create the GitHub release on that merge commit with a tag that is exactly `v` + the version
+   (`v1.4.22` for `1.4.22`). The release workflow's `verify` job runs
+   `check-versions.mjs --tag <tag>` first, and both the npm publish and the bundle jobs wait for
+   it, so a tag that does not match fails before anything is published.
+
+An npm version cannot be replaced once published. If a release goes wrong part-way, do not move
+or re-create the tag: fix forward with the next version. Do not rename
+`.github/workflows/npm-publish.yml` or its `publish` job, and keep its `id-token: write`
+permission: npm Trusted Publishing is bound to them.
 
 ### MCPB Build
 ```bash
@@ -670,7 +704,7 @@ ChatGPT MCP connector compatibility requires the following OAuth settings:
 | **Scopes aligned** | Both `.well-known/oauth-authorization-server` and `.well-known/oauth-protected-resource` must advertise `["api", "offline_access"]` | `index.ts` |
 | **Token response scope** | Token endpoint must return `scope: "api offline_access"` matching the requested scope — mismatches cause re-auth loops | `oauth/routes.ts` |
 | **`refresh_token` grant** | `grant_types_supported` must include `"refresh_token"` | `index.ts` |
-| **Widget domain** | `_meta.ui.domain` required on MCP App resources — without it, ChatGPT loops OAuth on tool calls. Format: `{url-derived}.oaiusercontent.com` | `server.ts` |
+| **Widget domain** | `_meta.ui.domain` required on MCP App resources — without it, ChatGPT loops OAuth on tool calls. The value is hard-coded in `server.ts` in Claude's format, `{hash}.claudemcpcontent.com`, and the same value is served to both profiles (`chatgptProfile.test.ts` pins it). The ChatGPT-style `….oaiusercontent.com` form is not used | `server.ts` |
 
 ### MCP Apps Bridge Differences (ChatGPT vs Claude)
 

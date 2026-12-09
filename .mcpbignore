@@ -9,8 +9,8 @@ tsconfig.json
 .gitignore
 _spec/
 test.*
+scripts/
 CLAUDE.md
-skill/
 mcpb-packaging-brief.md
 bun.lock
 Dockerfile
