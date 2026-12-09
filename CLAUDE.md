@@ -359,7 +359,7 @@ Every registered tool declares readOnlyHint, openWorldHint, and destructiveHint 
 
 ## Trusted ChatGPT Profile
 
-See README.md deployment profiles for the canonical profile counts and deployment checklist. The same MCP endpoint selects the ChatGPT tool set for authenticated sessions identified as chatgpt by the existing requestSource.ts attribution; other clients receive the normal profile. Bind the profile after authentication/session ownership checks and preserve it through supported session recovery. Reuse the existing attribution rather than adding another detector, route, or profile environment variable.
+The normal profile registers 63 tools and the ChatGPT profile 60; the public README states only that. The same MCP endpoint selects the ChatGPT tool set for authenticated sessions identified as chatgpt by the existing requestSource.ts attribution; other clients receive the normal profile. Bind the profile after authentication/session ownership checks and preserve it through supported session recovery. Reuse the existing attribution rather than adding another detector, route, or profile environment variable.
 
 Only the three separately Stripe-metered On-Demand tools are excluded. Grid generation and the 2-existing-credit business search remain. ChatGPT KB search and direct retrieval share the hardcoded denylist 15, 16, 23, 37, 57, 81; articles 28, 50, and 58 remain accessible. Normal KB access is unchanged. ChatGPT failures are normalized, including HTTP-200 success:false responses, and account output cannot fall back to the whole raw account response.
 
