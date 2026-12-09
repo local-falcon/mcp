@@ -503,6 +503,7 @@ session, and auto-recovery mints another up to 5×/min/key — while retention w
 | Idle time before a session is swept | 1 h | `SESSION_INACTIVITY_TIMEOUT_MS` |
 | Sweep frequency (must be well under the timeout) | 5 min | `INACTIVITY_CHECK_INTERVAL_MS` |
 | Full request/response body logging | off | `DEBUG_PAYLOAD_LOGGING` |
+| The instance's memory limit in MB, for the memory warning and `/healthz` | unset: the runtime's own figure, else unknown | `MEMORY_LIMIT_MB` |
 
 These are the defaults in `index.ts`. A deployment can override each one through its env var, so
 read the values in force from `/healthz` (`maxSessions`, `sessionInactivityTimeoutMs`) rather than
@@ -535,13 +536,31 @@ events per stream in ring buffers (256/stream, 1024/store, oldest-first eviction
 is bounded by the cap rather than by history. Its fill path is currently gated off by
 `enableJsonResponse: true`, so this is closing a latent cliff rather than an active leak.
 
-**`/healthz` reports memory** — `rssMb`, `heapUsedMb`, `heapTotalMb`, `heapLimitMb`, `externalMb`
-and `heapUsedPctOfLimit` under `memory`, plus `transports`, `maxSessions` and buffered-event
-totals — and a warning is logged above 80% of the heap limit. Previously it reported only uptime
-and a session count, which was not enough to tell a leak from a high baseline. Under Bun,
-`heapLimitMb` is Bun's own figure and not the container's limit (see above), so on the hosted
-server `heapUsedPctOfLimit` and the 80% warning do not show how close the instance is to running
-out of memory. Compare `rssMb` with the instance's memory instead.
+**`/healthz` reports memory** — `rssMb`, `heapUsedMb`, `heapTotalMb`, `heapLimitMb`, `externalMb`,
+`heapUsedPctOfLimit`, `limitMb` and `rssPctOfLimit` under `memory`, plus `transports`,
+`maxSessions` and buffered-event totals. Previously it reported only uptime and a session count,
+which was not enough to tell a leak from a high baseline. Under Bun, `heapLimitMb` is Bun's own
+figure and not the container's limit (see above), so on the hosted server `heapUsedPctOfLimit`
+does not show how close the instance is to running out of memory. `rssPctOfLimit` does, when the
+limit is known.
+
+**The memory limit and the warning (`memoryLimit.ts`).** `memoryLimitBytes()` resolves the limit
+in this order:
+
+1. `MEMORY_LIMIT_MB`, when it is a positive number.
+2. `process.constrainedMemory()`, when the runtime has it and it returns a positive value below
+   the machine's total memory. With no container limit Node returns 0 and Bun returns the
+   machine's total (both seen locally), and neither counts as a limit.
+3. Otherwise unknown. The machine's total memory is never used as a stand-in, and cgroup files
+   are not read.
+
+`/healthz` shows the result as `memory.limitMb` and `memory.rssPctOfLimit`; both are `null` when
+the limit is unknown. Every sweep (`INACTIVITY_CHECK_INTERVAL_MS`) logs one `[Memory]` warning
+when memory is at or above 80%: of resident memory against the limit when the limit is known,
+otherwise of the heap against V8's limit as before. With a known limit the heap figure no longer
+triggers a warning on its own. Whether Bun reports the container's limit on the hosted server has
+not been checked there; if `/healthz` shows `limitMb: null`, set `MEMORY_LIMIT_MB` to the
+instance's memory.
 
 **Session auto-recovery (`attemptSessionRecovery`) works for sessions this process removed.** An
 earlier note here said it always returned 404. That is no longer true under SDK 1.31; the
@@ -675,6 +694,7 @@ npm run docker:run
 | `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token |
 | `feedbackScreenshots.ts` | Validates feedback screenshots (ChatGPT uploads, STDIO paths, base64) into data URIs; public-address-only downloads |
 | `eventStore.ts` | Bounded resumability buffer — replaces the SDK's unbounded example store |
+| `memoryLimit.ts` | Resolves the instance's memory limit (`MEMORY_LIMIT_MB`, else the runtime's figure) and builds the memory-pressure warning |
 | `requestSource.ts` | Resolves which client is calling; carries it in AsyncLocalStorage for `request_source` |
 | `oauth/` | OAuth 2.1 implementation (authorization, tokens, PKCE, client registration) |
 | `package.json` | Package config, scripts, dependencies |

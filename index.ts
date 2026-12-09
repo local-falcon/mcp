@@ -15,6 +15,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 // Bounded replacement for the SDK's example InMemoryEventStore, which has no
 // cap, TTL or eviction and whose replay copies+sorts every stored event.
 import { BoundedEventStore } from "./eventStore.js";
+import { memoryLimitBytes, memoryPressureWarning } from "./memoryLimit.js";
 import {
   setupOAuthRoutes,
   createTokenVerifier,
@@ -117,8 +118,10 @@ const INACTIVITY_CHECK_INTERVAL_MS = parseInt(
   10
 );
 
-// Log a warning when the V8 heap passes this fraction of its ceiling, so memory
-// pressure is visible in Render's logs before it becomes an OOM.
+// Log a warning when memory passes this fraction of its ceiling, so memory
+// pressure is visible in the logs before it becomes an OOM. The ceiling is the
+// instance's memory limit when that is known (see memoryLimit.ts), compared
+// with resident memory; otherwise it is V8's heap limit, compared with heap use.
 const HEAP_WARN_RATIO = 0.8;
 
 // Full request/response payload logging. Off by default: scan responses are
@@ -350,25 +353,25 @@ type Transport = SSEServerTransport | StreamableHTTPServerTransport;
 type AsyncRequestHandler = (req: Request, res: Response) => Promise<void>;
 
 /**
- * Warn when the V8 heap approaches its ceiling.
+ * Warn when memory approaches its ceiling.
  *
- * The ceiling is V8's own --max-old-space-size, which defaults to roughly 2 GB
- * no matter how much RAM the container has — so a 16 GB box will still OOM at
- * ~2 GB unless the flag is set. Surfacing the ratio makes that visible instead
- * of it presenting as an unexplained restart.
+ * Two ceilings exist. The instance's memory limit is the one the platform
+ * enforces; when it is known, resident memory is compared with it. V8's own
+ * heap limit (--max-old-space-size, roughly 2 GB by default on Node no matter
+ * how much RAM the container has) is used only when the instance's limit is
+ * unknown. Surfacing the ratio makes an approaching OOM visible instead of it
+ * presenting as an unexplained restart.
  */
 const reportHeapPressure = (sessionCount: number): void => {
   const { heap_size_limit } = v8.getHeapStatistics();
   const { heapUsed, rss } = process.memoryUsage();
-  const ratio = heapUsed / heap_size_limit;
-  if (ratio < HEAP_WARN_RATIO) return;
-  const mb = (bytes: number) => Math.round(bytes / 1024 / 1024);
-  console.warn(
-    `[Memory] Heap at ${(ratio * 100).toFixed(1)}% of limit ` +
-      `(${mb(heapUsed)}MB used / ${mb(heap_size_limit)}MB limit, rss ${mb(rss)}MB) ` +
-      `across ${sessionCount} sessions. Sessions cost ~1.3MB each; consider lowering ` +
-      `MAX_SESSIONS or raising --max-old-space-size.`
+  // Resident memory against the instance's limit when that is known; otherwise
+  // the heap against V8's limit, as before. See memoryLimit.ts.
+  const warning = memoryPressureWarning(
+    { rssBytes: rss, limitBytes: memoryLimitBytes(), heapUsedBytes: heapUsed, heapLimitBytes: heap_size_limit, sessions: sessionCount },
+    HEAP_WARN_RATIO
   );
+  if (warning) console.warn(warning);
 };
 
 /**
@@ -725,6 +728,9 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
     const { heap_size_limit } = v8.getHeapStatistics();
     const { heapUsed, heapTotal, rss, external } = process.memoryUsage();
     const mb = (bytes: number) => Math.round(bytes / 1024 / 1024);
+    // The instance's memory limit, when known: MEMORY_LIMIT_MB or the runtime's
+    // own figure (memoryLimit.ts). null means unknown, not unlimited.
+    const memoryLimit = memoryLimitBytes();
     res.status(200).json({
       status: "ok",
       uptime: process.uptime(),
@@ -740,6 +746,8 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
         heapLimitMb: mb(heap_size_limit),
         externalMb: mb(external),
         heapUsedPctOfLimit: Number(((heapUsed / heap_size_limit) * 100).toFixed(1)),
+        limitMb: memoryLimit === undefined ? null : mb(memoryLimit),
+        rssPctOfLimit: memoryLimit === undefined ? null : Number(((rss / memoryLimit) * 100).toFixed(1)),
       },
       bufferedEvents: sessionManager.getBufferedEventCount(),
       recorder: recorder.stats(),
