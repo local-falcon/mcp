@@ -253,3 +253,51 @@ describe("a business search that times out is submitted exactly once", () => {
     expect(paths()).toEqual(["/v1/places", "/v2/locations/search"]);
   });
 });
+
+// A reply that isn't JSON (a proxy's HTML error page, a truncated body) used to
+// surface as "Failed to parse JSON…", which named no status and read like a bug in
+// the request. The message now carries the HTTP status when there was an HTTP error,
+// and never claims one when the status was fine.
+describe("unreadable replies keep their status", () => {
+  const HTML = "<html><body><h1>502 Bad Gateway</h1></body></html>";
+  async function searchTool() {
+    const client = await connect();
+    const result: any = await client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term: "Joe's Coffee", platform: "google" } });
+    return { result, text: String(result.content?.[0]?.text ?? "") };
+  }
+
+  test("an HTML body with HTTP 502 is a temporary problem, naming 502", async () => {
+    search = { status: 502, body: HTML };
+    const { result, text } = await searchTool();
+    expect(result.isError).toBe(true);
+    expect(text).toBe("Local Falcon had a temporary problem (HTTP 502). Try again shortly.");
+    // Not retried: this search may already have been charged.
+    expect(paths()).toEqual(["/v2/locations/search"]);
+  });
+
+  test("a non-JSON body with HTTP 404 is unreadable, not a temporary problem", async () => {
+    search = { status: 404, body: "Not Found" };
+    const { result, text } = await searchTool();
+    expect(result.isError).toBe(true);
+    expect(text).toBe("Local Falcon returned a reply that could not be read (HTTP 404).");
+    expect(text).not.toContain("temporary problem");
+    expect(paths()).toEqual(["/v2/locations/search"]);
+  });
+
+  test("a non-JSON body with HTTP 200 claims no HTTP error", async () => {
+    search = { status: 200, body: HTML };
+    const { result, text } = await searchTool();
+    expect(result.isError).toBe(true);
+    expect(text).toBe("Local Falcon returned a reply that could not be read. Try again shortly.");
+    expect(text).not.toContain("HTTP");
+    expect(paths()).toEqual(["/v2/locations/search"]);
+  });
+
+  test("a non-JSON 200 from a retried read endpoint is still submitted once", async () => {
+    places = { status: 200, body: "<html>maintenance</html>" };
+    const { result, text } = await lookup({ query: "Joe's Coffee" });
+    expect(result.isError).toBe(true);
+    expect(text).toBe("Local Falcon returned a reply that could not be read. Try again shortly.");
+    expect(paths()).toEqual(["/v1/places"]);
+  });
+});

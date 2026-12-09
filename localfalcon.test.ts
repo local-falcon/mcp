@@ -5,6 +5,7 @@ import {
   isOnDemandRefusal,
   isTimeoutError,
   parseApiError,
+  unreadableReplyError,
   unwrapWithWarnings,
 } from "./localfalcon";
 import { isPermissionError } from "./ui/geogrid-heatmap/report-loader";
@@ -520,6 +521,39 @@ describe("parseApiError detail", () => {
       expect(e.message).toBe("Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope. (Server: Not available.)");
       expect(isPermissionError(e)).toBe(true);
       expect(isPermissionError(e.message)).toBe(true);
+    }
+  });
+});
+
+describe("unreadableReplyError", () => {
+  test("500 and above: a temporary problem, with the status", () => {
+    for (const status of [500, 502, 503, 504]) {
+      const e = unreadableReplyError(status);
+      expect(e.message).toBe(`Local Falcon had a temporary problem (HTTP ${status}). Try again shortly.`);
+      expect(e.status).toBe(status);
+    }
+  });
+
+  test("400 to 499: could not be read, with the status", () => {
+    for (const status of [400, 404, 429, 499]) {
+      const e = unreadableReplyError(status);
+      expect(e.message).toBe(`Local Falcon returned a reply that could not be read (HTTP ${status}).`);
+      expect(e.status).toBe(status);
+    }
+  });
+
+  test("below 400: could not be read, and no HTTP error is claimed", () => {
+    for (const status of [200, 202, 302]) {
+      const e = unreadableReplyError(status);
+      expect(e.message).toBe("Local Falcon returned a reply that could not be read. Try again shortly.");
+      expect(e.message).not.toContain("HTTP");
+      expect(e.status).toBe(status);
+    }
+  });
+
+  test("none of the copy matches the retry rule, so retry behaviour is unchanged", () => {
+    for (const status of [200, 404, 502]) {
+      expect(unreadableReplyError(status).message).not.toMatch(/network|timeout|API error: 5/);
     }
   });
 });

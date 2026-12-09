@@ -557,6 +557,23 @@ async function withRetry(fn: () => Promise<any>, maxRetries = MAX_RETRIES, initi
 }
 
 /**
+ * The error for a reply whose body is not JSON (a proxy's HTML error page, a
+ * truncated body). Names the HTTP status only when there was an HTTP error:
+ *   - 500 and above: the API or something in front of it is failing.
+ *   - 400 to 499: a refusal whose explanation could not be read.
+ *   - below 400: the status was fine, so no HTTP error is claimed.
+ * The wording deliberately avoids what isRetryableError matches, so a reply that
+ * was not retried before is not retried now.
+ */
+export function unreadableReplyError(status: number): LocalFalconApiError {
+  const message =
+    status >= 500 ? `Local Falcon had a temporary problem (HTTP ${status}). Try again shortly.`
+    : status >= 400 ? `Local Falcon returned a reply that could not be read (HTTP ${status}).`
+    : 'Local Falcon returned a reply that could not be read. Try again shortly.';
+  return Object.assign(new Error(message), { status });
+}
+
+/**
  * Helper function to safely parse JSON from API response
  * @param {Response} response - Fetch Response object
  * @returns {Promise<any>} Parsed JSON data
@@ -569,7 +586,7 @@ async function safeParseJson(response: any) {
     parsed = JSON.parse(raw);
   } catch (err) {
     console.error('Raw response from Local Falcon API:', raw);
-    throw new Error('Failed to parse JSON from Local Falcon API response');
+    throw unreadableReplyError(Number(response?.status) || 0);
   }
   rejectChatGptApiFailure(parsed, !response.ok);
   return parsed;

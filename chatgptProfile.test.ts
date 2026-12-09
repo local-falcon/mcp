@@ -709,3 +709,18 @@ describe("ChatGPT business search saved-match note", () => {
     expect(body.note).not.toMatch(/plan|pricing|upgrade|purchase/i);
   });
 });
+
+describe("ChatGPT unreadable replies", () => {
+  test("a non-JSON 502 stays the generic neutral failure", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 502;
+    // The fixture serialises its body with JSON.stringify, so `undefined` is the one
+    // body the API client's JSON.parse rejects, as it would a proxy's HTML page.
+    responseBody = undefined;
+    const result = await client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term: "Coffee", platform: "google" } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Local Falcon could not complete this request. Check the requested parameters and account access.");
+    expect(textOf(result)).not.toMatch(/HTTP|502/);
+    expect(requests).toHaveLength(1);
+  });
+});
