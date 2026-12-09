@@ -32,8 +32,7 @@
 - **OAuth 2.1** with PKCE, refresh token support, and dynamic client registration
 - **Explicit tool annotations** — `readOnlyHint`, `destructiveHint`, and `openWorldHint` describe each tool's effects and scope
 - **Multi-platform** — Google Maps, Apple Maps, ChatGPT, Gemini, Google AI Overviews, AI Mode
-- **ChatGPT MCP connector compatible** — OAuth scope alignment, widget sandbox domain, structured content parsing
-- **HTML sanitizer** for AI scrape content displayed in the heatmap widget
+- **Works in ChatGPT, Claude and other MCP clients** over OAuth, with no API key to manage
 
 ---
 
@@ -60,19 +59,26 @@ If your MCP client does not support OAuth, you can use your Local Falcon API key
 2. Set **Authentication** to **Bearer Token**
 3. Enter your Local Falcon API key as the token value
 
-### API Key via Query String
-
-If your MCP client does not support OAuth or Bearer Token authentication, you can pass your API key directly in the URL:
-
-```
-https://mcp.localfalcon.com/?local_falcon_api_key=INSERT_YOUR_API_KEY_HERE
-```
+The API key is not accepted in the URL. A request that carries it only as a query parameter is refused.
 
 ---
 
 ## Running via Remote (HTTP)
 
-For MCP clients that use `mcp-remote` (all platforms):
+For MCP clients that use `mcp-remote` (all platforms). With no extra arguments, `mcp-remote` opens your browser and signs you in with OAuth:
+
+```json
+{
+  "mcpServers": {
+    "local-falcon-mcp": {
+      "command": "npx",
+      "args": ["mcp-remote", "https://mcp.localfalcon.com"]
+    }
+  }
+}
+```
+
+To use your API key instead, send it as a Bearer token:
 
 ```json
 {
@@ -81,8 +87,13 @@ For MCP clients that use `mcp-remote` (all platforms):
       "command": "npx",
       "args": [
         "mcp-remote",
-        "https://mcp.localfalcon.com/?local_falcon_api_key=INSERT_YOUR_API_KEY_HERE"
-      ]
+        "https://mcp.localfalcon.com",
+        "--header",
+        "Authorization:${AUTH_HEADER}"
+      ],
+      "env": {
+        "AUTH_HEADER": "Bearer INSERT_YOUR_API_KEY_HERE"
+      }
     }
   }
 }
@@ -92,19 +103,7 @@ For MCP clients that use `mcp-remote` (all platforms):
 
 **The /sse endpoint is considered legacy and will be removed in a future version. Use `https://mcp.localfalcon.com` (Streamable HTTP) instead.**
 
-```json
-{
-  "mcpServers": {
-    "local-falcon-mcp": {
-      "command": "npx",
-      "args": [
-        "mcp-remote",
-        "https://mcp.localfalcon.com/sse?local_falcon_api_key=INSERT_YOUR_API_KEY_HERE"
-      ]
-    }
-  }
-}
-```
+Use the same configuration as above with the URL `https://mcp.localfalcon.com/sse`.
 
 ## Running via STDIO
 
@@ -167,24 +166,9 @@ The widget is built as a single-file HTML application using Vite and served as a
 
 ---
 
-## Deployment profiles
+## Tool availability by client
 
-The same `https://mcp.localfalcon.com` endpoint automatically exposes **60 tools** to authenticated sessions identified as ChatGPT and **63 tools** to other MCP clients. Profile selection reuses the existing request-source attribution in `requestSource.ts`; there is no separate endpoint, deployment profile variable, or additional client detector. The profile is bound to the authenticated session, and recognized ChatGPT API calls retain `request_source=chatgpt` downstream.
-
-Session profiles are bound after authentication and ownership checks. Established ChatGPT sessions retain their attribution when later signals are missing or weaker. A later normal-to-ChatGPT change requires a fresh initialization before more tools can run. Recovery retains the profile while its credential-bound record remains in memory (up to 24 hours, bounded by capacity); after a process restart or record expiry/eviction, clients must initialize again. Legacy SSE waits for initialization before registering its tools.
-
-The ChatGPT profile does not register `getLocalFalconGoogleBusinessLocations`, `getLocalFalconRankingAtCoordinate`, or `getLocalFalconKeywordAtCoordinate`, because these On-Demand tools record separately billable usage. The normal profile and On-Demand API retain those capabilities. `getLocalFalconGrid` remains available in both profiles, as does `searchForLocalFalconBusinessLocation`, which costs exactly **2 existing credits per successful search**.
-
-The ChatGPT profile is an existing-account integration. It may use existing account entitlements and credits, but must not buy credits, trigger Auto Recharge, initiate checkout, change subscriptions, promote upgrades, or cause separate monetary usage charges. A neutral informational link to [plans and entitlements](https://www.localfalcon.com/pricing) is allowed. ChatGPT responses normalize Local Falcon failures, remove transactional account copy/links, and exclude Knowledge Base article IDs `15`, `16`, `23`, `37`, `57`, and `81` from search and direct retrieval. Normal-profile KB access is unchanged; articles `28`, `50`, and `58` remain available.
-
-### ChatGPT deployment checklist
-
-1. Deploy the reviewed MCP code to the existing service and use the same `https://mcp.localfalcon.com` URL for ChatGPT and other clients.
-2. Verify authenticated `tools/list` with ChatGPT-attributed and other-client sessions against the expected profiles. Confirm that the three excluded tools cannot be called directly from ChatGPT sessions.
-3. **Backend dependency:** the ChatGPT plugin is approved and live (since 2026-10-15), so there is no pending OpenAI submission and this applies to the live plugin. Keeping Auto Recharge from firing for ChatGPT-driven work, scheduled campaigns included, is enforced in LF.api/LF.internal, not here. MCP response filtering and profile selection do not themselves prove backend charge isolation.
-4. Shaun/Pia must review and deploy the separate LF.app OAuth entitlement wording changes. They are not deployed with the MCP service.
-
-These are deployment instructions, not a record of production changes. The implementation work does not change production infrastructure or deploy either application.
+The same `https://mcp.localfalcon.com` endpoint offers **63 tools**. Sessions from ChatGPT get **60**: the three On-Demand tools (`getLocalFalconGoogleBusinessLocations`, `getLocalFalconRankingAtCoordinate` and `getLocalFalconKeywordAtCoordinate`) are not offered there. Everything else works the same way in every client, with your existing Local Falcon plan and credits.
 
 ## Tools
 
@@ -296,7 +280,7 @@ Act on the **live** Google Business Profile behind a location, not on Local Falc
 * **manageLocalFalconGbpReviewReplies**: Publishes or deletes public replies to reviews, singly or up to 50 at once.
 * **manageLocalFalconGbpActionLinks**: Adds, updates or removes action links.
 * **manageLocalFalconGbpServices**: Adds, removes or wholesale-replaces services. `replace` overwrites the entire list.
-* **updateLocalFalconGbpProfile**: Updates core details, hours, open status or attributes. `CLOSED_PERMANENTLY` is effectively irreversible.
+* **updateLocalFalconGbpProfile**: Updates core details, hours, open status or attributes. Setting `CLOSED_PERMANENTLY` needs the user's approval.
 
 #### Destructive GBP actions require the user's approval
 

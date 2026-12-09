@@ -2965,6 +2965,15 @@ function explainGbpNotLinked(error: LocalFalconApiError): LocalFalconApiError {
   return error;
 }
 
+// Calls that add something new to the live Google profile. They are sent once and
+// never retried: if the connection drops after Google has the request, sending it
+// again would publish a second post, photo, link or service. Updates, deletes and
+// review replies land on the same result when repeated, and reads change nothing,
+// so those keep the shared retry.
+const GBP_SEND_ONCE = new Set(["create-post", "create-media", "create-link", "add-services"]);
+const GBP_RESULT_UNKNOWN =
+  "No reply came back after this was sent (the request timed out or the connection dropped), so the result is unknown. Check the profile before trying again, so the same item is not added twice.";
+
 /**
  * Shared transport for every /v2/gbp/* endpoint.
  *
@@ -2989,13 +2998,23 @@ async function gbpRequest(
       appendFormValue(form, key, value);
     }
 
-    const response = await withRetry(async () => {
-      return await fetchWithTimeout(
+    const send = () =>
+      fetchWithTimeout(
         `${API_BASE_V2}/gbp/${endpoint}/`,
         { method: "POST", body: form, headers: buildHeaders(apiKey, true) },
         timeoutMs
       );
-    });
+
+    let response;
+    if (GBP_SEND_ONCE.has(endpoint)) {
+      try {
+        response = await send();
+      } catch (cause) {
+        throw Object.assign(new Error(GBP_RESULT_UNKNOWN), { cause });
+      }
+    } else {
+      response = await withRetry(send);
+    }
 
     const data = await safeParseJson(response);
 
