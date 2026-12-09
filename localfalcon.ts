@@ -1915,17 +1915,19 @@ export async function searchForLocalFalconBusinessLocation(
     form.append('term', term);
     form.append('platform', platform);
     if (proximity) form.append('proximity', proximity);
-    const response = await withRetry(async () => {
-      return await fetchWithTimeout(
-        `${API_BASE_V2}/locations/search`,
-        {
-          method: 'POST',
-          body: form,
-          headers: buildHeaders(apiKey, true),
-        },
-        DEFAULT_TIMEOUT_MS
-      );
-    });
+    // Sent once, deliberately NOT wrapped in withRetry: every submitted search
+    // costs 2 credits. A connection that drops after the request has left may
+    // already have been charged, so sending it again could charge the account
+    // up to three more times for one search. The failure is reported instead.
+    const response = await fetchWithTimeout(
+      `${API_BASE_V2}/locations/search`,
+      {
+        method: 'POST',
+        body: form,
+        headers: buildHeaders(apiKey, true),
+      },
+      DEFAULT_TIMEOUT_MS
+    );
 
     // Parse and return the response
     const data = await safeParseJson(response);
