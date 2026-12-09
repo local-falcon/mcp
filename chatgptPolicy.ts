@@ -21,6 +21,7 @@ const BLOCKED_KB_IDS = new Set(["15", "16", "23", "37", "57", "81"]);
 export const PRICING_URL = "https://www.localfalcon.com/pricing";
 export const KB_UNAVAILABLE = `This Knowledge Base article is not available through the ChatGPT integration. For general information about Local Falcon plans and entitlements, visit ${PRICING_URL}.`;
 export const INSUFFICIENT_CREDITS = "Your existing Local Falcon credit balance is insufficient for this action, so it was not run.";
+const LIMIT_REACHED = "Local Falcon's limit for this action has been reached, so it was not run. Wait a while before trying again.";
 
 export function normalizeArticleId(id: string | number): string {
   return String(id).trim().replace(/^KB/i, "").replace(/^0+(?=\d)/, "");
@@ -60,8 +61,36 @@ function creditAmounts(value: any): { required: number; available: number } | un
   }
 }
 
+const GBP_NOT_CONNECTED = "This business isn't connected for live Google Business Profile access on this Local Falcon account, so its profile can't be read or edited here. Scans, reports and review analysis still work for it.";
+const GBP_IMPORTING = "Local Falcon is still importing this account's Google Business Profiles. Try again in a minute.";
+const GBP_RENEW_ACCESS = "Local Falcon's access to this account's Google Business Profiles needs to be renewed. Reconnect Local Falcon in this app and sign in with Google again.";
+const GBP_INVALID_PLACE_ID = "That isn't a valid Google Place ID. Use a Place ID from the account's saved locations.";
+
+/**
+ * LF.api's refusal of a Business Profile call on a place the connected Google
+ * account doesn't cover: `code_desc: "GBP_NOT_LINKED"` plus `gbp_link_status`.
+ * Read from the raw response body, because on this profile the failure is
+ * raised from the parsed body before the API client builds its own error.
+ */
+function gbpNotLinkedText(value: unknown): string | undefined {
+  if (!value || typeof value !== "object" || value instanceof Error) return undefined;
+  const body = value as { code_desc?: unknown; gbp_link_status?: unknown };
+  if (body.code_desc !== "GBP_NOT_LINKED") return undefined;
+  switch (body.gbp_link_status) {
+    case "importing": return GBP_IMPORTING;
+    case "reauth":
+    case "no_permission": return GBP_RENEW_ACCESS;
+    case "invalid_place_id": return GBP_INVALID_PLACE_ID;
+    // not_managed, no_google, unknown, or no status at all.
+    default: return GBP_NOT_CONNECTED;
+  }
+}
+
 export function neutralFailure(value: unknown): CallToolResult {
   if (value instanceof ChatGptApiFailure) return value.result;
+  // First, so wording inside LF.api's message cannot route it to another branch.
+  const notLinked = gbpNotLinkedText(value);
+  if (notLinked) return textError(notLinked);
   const detail = failureText(value);
   if (/insufficient.{0,40}credits?|not (?:have )?enough credits?|credits?.{0,40}insufficient|INSUFFICIENT_CREDITS/i.test(detail)) {
     const amounts = creditAmounts(value);
@@ -69,13 +98,18 @@ export function neutralFailure(value: unknown): CallToolResult {
       ? `This action requires ${amounts.required} existing Local Falcon credits. Your account currently has ${amounts.available} available credits, so the action was not run.`
       : INSUFFICIENT_CREDITS);
   }
+  // A per-day or per-hour limit is a limit even when LF.api's message goes on to
+  // mention plans (the daily Business Profile limit does), so it is tested first.
+  if (/per 24 hours|per hour/i.test(detail)) {
+    return textError(LIMIT_REACHED);
+  }
   if (/entitlement|subscription|plan|package|upgrade|purchase|checkout|recharge/i.test(detail)) {
     return textError(`Your current Local Falcon account does not include the entitlement required for this action, so it was not run. For information about available Local Falcon plans and credit entitlements, see ${PRICING_URL}.`);
   }
   // Rate limits (e.g. feedback's 20 submissions per hour) are worth naming:
   // the generic message below would invite an immediate, futile retry.
   if (/rate limit|too many|per hour|"code":\s*429|\(429\)/i.test(detail)) {
-    return textError("Local Falcon's limit for this action has been reached, so it was not run. Wait a while before trying again.");
+    return textError(LIMIT_REACHED);
   }
   if (/not found|404|expired|different account/i.test(detail)) {
     return textError("The requested Local Falcon resource is unavailable or is not accessible to this account.");

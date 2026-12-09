@@ -47,6 +47,14 @@ describe("sourceAppForRedirectUri", () => {
     expect(sourceAppForRedirectUri(undefined)).toBe("other");
   });
 
+  // Microsoft 365 Copilot signs in through Teams' redirect endpoint.
+  test("a Teams redirect host is labelled copilot", () => {
+    const uri = "https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect";
+    expect(sourceAppForRedirectUri(uri)).toBe("copilot");
+    expect(SOURCE_APPS as readonly string[]).toContain(sourceAppForRedirectUri(uri));
+    expect(sourceAppForRedirectUri("https://teams.microsoft.com.evil.com/cb")).toBe("other");
+  });
+
   test("lookalike hosts are not matched", () => {
     expect(sourceAppForRedirectUri("https://notmeta.ai/cb")).toBe("other");
     expect(sourceAppForRedirectUri("https://meta.ai.evil.com/cb")).toBe("other");

@@ -9,7 +9,7 @@ import dotenv from "dotenv";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFalconGoogleBusinessLocations, fetchLocalFalconGrid, fetchLocalFalconKeywordAtCoordinate, fetchLocalFalconKeywordReport, fetchLocalFalconKeywordReports, fetchLocalFalconLocationReport, fetchLocalFalconLocationReports, fetchAllLocalFalconLocations, fetchLocalFalconLocationGroups, fetchLocalFalconRankingAtCoordinate, fetchLocalFalconReport, fetchLocalFalconReports, fetchLocalFalconTrendReport, fetchLocalFalconTrendReports, fetchLocalFalconCompetitorReports, fetchLocalFalconCompetitorReport, fetchLocalFalconCampaignReports, fetchLocalFalconCampaignReport, fetchLocalFalconGuardReports, fetchLocalFalconGuardReport, runLocalFalconScan, searchForLocalFalconBusinessLocation, isOnDemandRefusal, fetchLocalFalconAccountInfo, saveLocalFalconBusinessLocationToAccount, addLocationsToFalconGuard, pauseFalconGuardProtection, resumeFalconGuardProtection, removeFalconGuardProtection, createLocalFalconCampaign, updateLocalFalconCampaign, runLocalFalconCampaign, pauseLocalFalconCampaign, resumeLocalFalconCampaign, reactivateLocalFalconCampaign, fetchLocalFalconReviewsAnalysisReports, fetchLocalFalconReviewsAnalysisReport, searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle,
+import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFalconGoogleBusinessLocations, fetchLocalFalconGrid, fetchLocalFalconKeywordAtCoordinate, fetchLocalFalconKeywordReport, fetchLocalFalconKeywordReports, fetchLocalFalconLocationReport, fetchLocalFalconLocationReports, fetchAllLocalFalconLocations, fetchLocalFalconLocationGroups, fetchLocalFalconRankingAtCoordinate, fetchLocalFalconReport, fetchLocalFalconReports, fetchLocalFalconTrendReport, fetchLocalFalconTrendReports, fetchLocalFalconCompetitorReports, fetchLocalFalconCompetitorReport, fetchLocalFalconCampaignReports, fetchLocalFalconCampaignReport, fetchLocalFalconGuardReports, fetchLocalFalconGuardReport, runLocalFalconScan, searchForLocalFalconBusinessLocation, withSavedMatchNote, isOnDemandRefusal, fetchLocalFalconAccountInfo, saveLocalFalconBusinessLocationToAccount, addLocationsToFalconGuard, pauseFalconGuardProtection, resumeFalconGuardProtection, removeFalconGuardProtection, createLocalFalconCampaign, updateLocalFalconCampaign, runLocalFalconCampaign, pauseLocalFalconCampaign, resumeLocalFalconCampaign, reactivateLocalFalconCampaign, fetchLocalFalconReviewsAnalysisReports, fetchLocalFalconReviewsAnalysisReport, searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle,
   getGbpLocation, getGbpGoogleUpdated, getGbpVerification, getGbpAttributes, listGbpServices,
   getGbpMetrics, listGbpPosts, listGbpMedia, listGbpCustomerMedia, listGbpReviews, listGbpLinks,
   listGbpCategories, listGbpChains, listGbpAttributeMetadata, listGbpActionTypes,
@@ -716,11 +716,11 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
         if (!isOnDemandRefusal(error)) throw error;
         const search = await searchForLocalFalconBusinessLocation(apiKey, query, "google", near ? near : undefined);
         const ignoredToken = nextToken ? " The nextToken was ignored: the standard search returns a single page of results." : "";
-        resp = {
+        resp = withSavedMatchNote({
           fallback: "standard_location_search",
           note: `This account doesn't have On-Demand API access, so this used the standard business search, which costs 2 Local Falcon credits.${ignoredToken}`,
           ...search,
-        };
+        });
       }
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     },
@@ -1501,7 +1501,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       if (!apiKey) {
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
-      const resp = await searchForLocalFalconBusinessLocation(apiKey, term, platform, proximity ? proximity : undefined);
+      const resp = withSavedMatchNote(await searchForLocalFalconBusinessLocation(apiKey, term, platform, proximity ? proximity : undefined));
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     },
     { spendsCredits: true },
@@ -1533,27 +1533,17 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         };
       }
 
-      try {
-        const resp = await saveLocalFalconBusinessLocationToAccount(apiKey, platform, placeId, handleNullOrUndefined(name), handleNullOrUndefined(lat?.toString()), handleNullOrUndefined(lng?.toString()));
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(resp, null, 2),
-            },
-          ],
-        };
-      } catch (error: any) {
-        console.error("saveLocalFalconBusinessLocationToAccount error:", error);
-        return {
-          content: [
-            {
-              type: "text",
-              text: "Failed to save business location. Please try again.",
-            },
-          ],
-        };
-      }
+      // A failure is thrown, like every other tool, so it reaches the client as an
+      // error with its real reason (and the ChatGPT profile's own failure policy).
+      const resp = await saveLocalFalconBusinessLocationToAccount(apiKey, platform, placeId, handleNullOrUndefined(name), handleNullOrUndefined(lat?.toString()), handleNullOrUndefined(lng?.toString()));
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(resp, null, 2),
+          },
+        ],
+      };
     }
   );
 

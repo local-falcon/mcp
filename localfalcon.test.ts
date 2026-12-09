@@ -5,8 +5,10 @@ import {
   isOnDemandRefusal,
   isTimeoutError,
   parseApiError,
+  unreadableReplyError,
   unwrapWithWarnings,
 } from "./localfalcon";
+import { isPermissionError } from "./ui/geogrid-heatmap/report-loader";
 
 describe("isTimeoutError", () => {
   test("matches fetchWithTimeout's actual error message ('timed out', two words)", () => {
@@ -448,5 +450,181 @@ describe("isOnDemandRefusal", () => {
     expect(isOnDemandRefusal(new Error("Request timed out after 30000ms"))).toBe(false);
     expect(isOnDemandRefusal({ status: 401, serverMessage: ON_DEMAND })).toBe(false);
     expect(isOnDemandRefusal(undefined)).toBe(false);
+  });
+});
+
+// LF.api's machine-readable reason rides on the Error beside the status. Only
+// GBP_NOT_LINKED swaps the composed message for the server's own; every other
+// message keeps its wording, because isRetryableError and the heatmap's
+// isPermissionError match on that text.
+describe("parseApiError detail", () => {
+  test("keeps code_desc and gbp_link_status", () => {
+    const e = parseApiError(400, { code: 400, code_desc: "GBP_NOT_LINKED", gbp_link_status: "reauth", message: "Access has expired." });
+    expect(e.codeDesc).toBe("GBP_NOT_LINKED");
+    expect(e.gbpLinkStatus).toBe("reauth");
+    expect(e.message).toBe("Access has expired.");
+    expect(e.status).toBe(400);
+    expect(e.serverMessage).toBe("Access has expired.");
+  });
+
+  test("reads them from a body string as well as a parsed object", () => {
+    const e = parseApiError(400, JSON.stringify({ code: 400, code_desc: "GBP_NOT_LINKED", gbp_link_status: "not_managed", message: "Not managed." }));
+    expect(e.codeDesc).toBe("GBP_NOT_LINKED");
+    expect(e.gbpLinkStatus).toBe("not_managed");
+    expect(e.message).toBe("Not managed.");
+  });
+
+  test("falls back to the error field", () => {
+    const e = parseApiError(403, { code: 403, error: "MISSING_NAME", message: "x" });
+    expect(e.codeDesc).toBe("MISSING_NAME");
+    expect(e.message).toContain("Access denied.");
+  });
+
+  test("code_desc wins over the error field", () => {
+    expect(parseApiError(400, { code: 400, code_desc: "A", error: "B", message: "x" }).codeDesc).toBe("A");
+  });
+
+  test("LF.api's default code_desc:false, and non-string values, are no code", () => {
+    for (const body of [{ code: 400, code_desc: false, message: "x" }, { code: 400, code_desc: "", error: 7, message: "x" }, { code: 400, gbp_link_status: false, message: "x" }, "plain text"]) {
+      const e = parseApiError(400, body);
+      expect(e.codeDesc).toBeUndefined();
+      expect(e.gbpLinkStatus).toBeUndefined();
+    }
+  });
+
+  test("a 400 without code_desc keeps today's wording", () => {
+    expect(parseApiError(400, { code: 400, message: "Bad metric." }).message).toBe("Invalid request (400). (Server: Bad metric.)");
+  });
+
+  test("a 400 with any other code_desc keeps today's wording", () => {
+    const e = parseApiError(400, { code: 400, code_desc: "INVALID_ARGUMENT", message: "Bad metric." });
+    expect(e.codeDesc).toBe("INVALID_ARGUMENT");
+    expect(e.message).toBe("Invalid request (400). (Server: Bad metric.)");
+  });
+
+  test("GBP_NOT_LINKED with no server message keeps today's wording", () => {
+    const e = parseApiError(400, { code: 400, code_desc: "GBP_NOT_LINKED", message: "" });
+    expect(e.codeDesc).toBe("GBP_NOT_LINKED");
+    expect(e.message).toBe("Invalid request (400). No server detail provided.");
+  });
+
+  test("a coded 5xx still reads as an API error, so it is retried as before", () => {
+    const e = parseApiError(503, JSON.stringify({ code: 503, code_desc: "SOMETHING", message: "x" }));
+    expect(e.codeDesc).toBe("SOMETHING");
+    expect(e.message).toBe("Local Falcon API error: 503 (Server: x)");
+    expect(e.message).toContain("API error: 5");
+  });
+
+  test("a 403 with a vague server message still reads as a permission error to the heatmap", () => {
+    for (const body of [{ code: 403, message: "Not available." }, { code: 403, code_desc: "SOMETHING", message: "Not available." }]) {
+      const e = parseApiError(403, body);
+      expect(e.message).toBe("Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope. (Server: Not available.)");
+      expect(isPermissionError(e)).toBe(true);
+      expect(isPermissionError(e.message)).toBe(true);
+    }
+  });
+});
+
+describe("unreadableReplyError", () => {
+  test("500 and above: a temporary problem, with the status", () => {
+    for (const status of [500, 502, 503, 504]) {
+      const e = unreadableReplyError(status);
+      expect(e.message).toBe(`Local Falcon had a temporary problem (HTTP ${status}). Try again shortly.`);
+      expect(e.status).toBe(status);
+    }
+  });
+
+  test("400 to 499: could not be read, with the status", () => {
+    for (const status of [400, 404, 429, 499]) {
+      const e = unreadableReplyError(status);
+      expect(e.message).toBe(`Local Falcon returned a reply that could not be read (HTTP ${status}).`);
+      expect(e.status).toBe(status);
+    }
+  });
+
+  test("below 400: could not be read, and no HTTP error is claimed", () => {
+    for (const status of [200, 202, 302]) {
+      const e = unreadableReplyError(status);
+      expect(e.message).toBe("Local Falcon returned a reply that could not be read. Try again shortly.");
+      expect(e.message).not.toContain("HTTP");
+      expect(e.status).toBe(status);
+    }
+  });
+
+  test("none of the copy matches the retry rule, so retry behaviour is unchanged", () => {
+    for (const status of [200, 404, 502]) {
+      expect(unreadableReplyError(status).message).not.toMatch(/network|timeout|API error: 5/);
+    }
+  });
+});
+
+// Three refusals whose generic wording misled: a credit shortfall read as a
+// permission problem, a daily limit as "wait a moment", Google's quota as a bad
+// request. Checked in a fixed order so one cannot swallow another.
+describe("parseApiError: credits, limits and Google's quota say what they are", () => {
+  const QUOTA = "Google is limiting requests for Business Profile data right now. Wait about a minute before trying again; repeating the call immediately will fail the same way.";
+  const DAILY = "This account has used its limit of 5 Google Business Profile reads per 24 hours. The limit resets as calls from the last 24 hours age out. Accounts with a Local Falcon plan have no limit: https://www.localfalcon.com/pricing";
+  const HOURLY = "You have submitted the maximum of 20 feedback entries per hour. Please wait and try again.";
+  const NO_CREDITS = "You do not have enough credits to perform this search. This search requires 2 credits.";
+
+  test("403 about credits: 'Not enough credits.' then the server message", () => {
+    for (const message of [NO_CREDITS, "Insufficient credits for this campaign."]) {
+      const e = parseApiError(403, { code: 403, success: false, message });
+      expect(e.message).toBe(`Not enough credits. ${message}`);
+      expect(e.status).toBe(403);
+      expect(e.serverMessage).toBe(message);
+    }
+  });
+
+  test("429 naming a per-day or per-hour limit: 'Limit reached.' then the server message", () => {
+    for (const message of [DAILY, HOURLY]) {
+      const e = parseApiError(429, JSON.stringify({ code: 429, success: false, message }));
+      expect(e.message).toBe(`Limit reached. ${message}`);
+      expect(e.status).toBe(429);
+    }
+  });
+
+  test("GBP_QUOTA_EXCEEDED under any status: Google's quota, and how long to wait", () => {
+    for (const status of [400, 429, 403, 500]) {
+      const e = parseApiError(status, { code: status, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message: "Quota exceeded for quota metric 'Requests' per hour. Not enough credits." });
+      expect(e.message).toBe(QUOTA);
+      expect(e.codeDesc).toBe("GBP_QUOTA_EXCEEDED");
+      expect(e.status).toBe(status);
+    }
+    // With no server message at all.
+    expect(parseApiError(400, { code: 400, code_desc: "GBP_QUOTA_EXCEEDED" }).message).toBe(QUOTA);
+  });
+
+  test("precedence: a not-linked refusal is not relabelled by words in its message", () => {
+    const message = "Not linked. You have insufficient access; the import runs once per hour.";
+    for (const status of [400, 403, 429]) {
+      expect(parseApiError(status, { code: status, code_desc: "GBP_NOT_LINKED", gbp_link_status: "not_managed", message }).message).toBe(message);
+    }
+  });
+
+  test("a 403 that says 'insufficient' about something other than credits is not relabelled", () => {
+    for (const message of ["Insufficient permissions to view this report.", "Request had insufficient authentication scopes."]) {
+      const e = parseApiError(403, { code: 403, success: false, message });
+      expect(e.message).toBe(`Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope. (Server: ${message})`);
+      expect(isPermissionError(e)).toBe(true);
+    }
+  });
+
+  test("a plain 403 still returns today's 'Access denied…' text", () => {
+    const e = parseApiError(403, { code: 403, success: false, message: "You do not have permission to access this resource." });
+    expect(e.message).toBe("Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope. (Server: You do not have permission to access this resource.)");
+    expect(parseApiError(403, { code: 403 }).message).toBe("Access denied. This resource belongs to a different account, or the API key / OAuth token lacks permission. Verify the API key and scope.");
+  });
+
+  test("a plain 429 still returns today's 'Rate limit exceeded…' text", () => {
+    expect(parseApiError(429, { code: 429, message: "Too many requests" }).message).toBe("Rate limit exceeded. Wait a moment before retrying. (Server: Too many requests)");
+    expect(parseApiError(429, { code: 429 }).message).toBe("Rate limit exceeded. Wait a moment before retrying.");
+  });
+
+  test("the credit and limit wording applies to their own status only", () => {
+    expect(parseApiError(400, { code: 400, message: NO_CREDITS }).message).toBe(`Invalid request (400). (Server: ${NO_CREDITS})`);
+    expect(parseApiError(403, { code: 403, message: HOURLY }).message).toContain("Access denied.");
+    expect(parseApiError(429, { code: 429, message: NO_CREDITS }).message).toContain("Rate limit exceeded.");
+    expect(parseApiError(503, { code: 503, message: HOURLY }).message).toBe(`Local Falcon API error: 503 (Server: ${HOURLY})`);
   });
 });

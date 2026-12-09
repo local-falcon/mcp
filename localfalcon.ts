@@ -350,7 +350,29 @@ export function isTimeoutError(error: unknown): boolean {
 //   - Non-JSON error body (e.g., reviewsAnalysis plain text): pass through with a
 //     generic "Local Falcon API error" prefix and status.
 //   - Unknown/5xx: generic fallback with status + server message.
-export type LocalFalconApiError = Error & { status: number; serverMessage?: string };
+//
+// LF.api's machine-readable reason (`code_desc`, or the older `error` field) and,
+// for Business Profile calls, `gbp_link_status` ride along as codeDesc and
+// gbpLinkStatus. The message changes only for the cases below, checked in this
+// order so that one cannot swallow another:
+//   1. GBP_QUOTA_EXCEEDED (any status): Google's quota, with how long to wait.
+//   2. GBP_NOT_LINKED: LF.api's message already says what is wrong and what fixes
+//      it, so it is passed through alone instead of inside "Invalid request (400)".
+//   3. 403 whose message is about credits: "Not enough credits." + the message,
+//      instead of "Access denied", which reads as a permission problem.
+//   4. 429 whose message names a per-day or per-hour limit: "Limit reached." + the
+//      message, instead of "Wait a moment", which invites an immediate retry.
+// Everything else keeps its wording because isRetryableError and the heatmap's
+// isPermissionError match on that text.
+export type LocalFalconApiError = Error & {
+  status: number;
+  serverMessage?: string;
+  codeDesc?: string;
+  gbpLinkStatus?: string;
+};
+
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
 export function parseApiError(status: number, errorBody: string | any): LocalFalconApiError {
   let parsed: any = null;
@@ -372,10 +394,31 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
   const serverSuffix = serverMessage ? ` (Server: ${serverMessage})` : '';
 
   const effectiveStatus = serverCode || status;
-  // The composed message is unchanged; status and server message ride along so a
-  // caller can branch on what LF.api actually said without re-parsing the text.
+  // LF.api sends code_desc:false when it has no code, hence strings only.
+  const codeDesc = nonEmptyString(parsed?.code_desc) ?? nonEmptyString(parsed?.error);
+  const gbpLinkStatus = nonEmptyString(parsed?.gbp_link_status);
+  // Status, server message and LF.api's own code ride along so a caller can
+  // branch on what LF.api actually said without re-parsing the text.
   const withDetail = (error: Error): LocalFalconApiError =>
-    Object.assign(error, { status: effectiveStatus, serverMessage });
+    Object.assign(error, { status: effectiveStatus, serverMessage, codeDesc, gbpLinkStatus });
+
+  if (codeDesc === 'GBP_QUOTA_EXCEEDED') {
+    return withDetail(new Error(
+      'Google is limiting requests for Business Profile data right now. Wait about a minute before trying again; repeating the call immediately will fail the same way.'
+    ));
+  }
+  if (codeDesc === 'GBP_NOT_LINKED' && serverMessage) {
+    return withDetail(new Error(serverMessage));
+  }
+  // "insufficient" alone also describes permissions and OAuth scopes, so the
+  // message has to mention credits as well.
+  if (effectiveStatus === 403 && serverMessage &&
+      /enough credits|insufficient/i.test(serverMessage) && /credit/i.test(serverMessage)) {
+    return withDetail(new Error(`Not enough credits. ${serverMessage}`));
+  }
+  if (effectiveStatus === 429 && serverMessage && /per 24 hours|per hour/i.test(serverMessage)) {
+    return withDetail(new Error(`Limit reached. ${serverMessage}`));
+  }
 
   if (effectiveStatus === 404) {
     return withDetail(new Error(
@@ -534,6 +577,23 @@ async function withRetry(fn: () => Promise<any>, maxRetries = MAX_RETRIES, initi
 }
 
 /**
+ * The error for a reply whose body is not JSON (a proxy's HTML error page, a
+ * truncated body). Names the HTTP status only when there was an HTTP error:
+ *   - 500 and above: the API or something in front of it is failing.
+ *   - 400 to 499: a refusal whose explanation could not be read.
+ *   - below 400: the status was fine, so no HTTP error is claimed.
+ * The wording deliberately avoids what isRetryableError matches, so a reply that
+ * was not retried before is not retried now.
+ */
+export function unreadableReplyError(status: number): LocalFalconApiError {
+  const message =
+    status >= 500 ? `Local Falcon had a temporary problem (HTTP ${status}). Try again shortly.`
+    : status >= 400 ? `Local Falcon returned a reply that could not be read (HTTP ${status}).`
+    : 'Local Falcon returned a reply that could not be read. Try again shortly.';
+  return Object.assign(new Error(message), { status });
+}
+
+/**
  * Helper function to safely parse JSON from API response
  * @param {Response} response - Fetch Response object
  * @returns {Promise<any>} Parsed JSON data
@@ -546,7 +606,7 @@ async function safeParseJson(response: any) {
     parsed = JSON.parse(raw);
   } catch (err) {
     console.error('Raw response from Local Falcon API:', raw);
-    throw new Error('Failed to parse JSON from Local Falcon API response');
+    throw unreadableReplyError(Number(response?.status) || 0);
   }
   rejectChatGptApiFailure(parsed, !response.ok);
   return parsed;
@@ -1679,7 +1739,14 @@ export async function fetchLocalFalconGuardReport(apiKey: string, placeId: strin
 
     if (!res.ok) {
       const errorText = await res.text();
-      throw parseApiError(res.status, errorText);
+      // parseApiError's 404 text is written for report keys. It still runs first,
+      // so the ChatGPT profile gets its neutral message (rejectChatGptApiFailure).
+      const error = parseApiError(res.status, errorText);
+      if (res.status === 404) {
+        error.message =
+          "This location isn't being monitored by Falcon Guard, or the Place ID is wrong. Use listLocalFalconGuardReports to see monitored locations, or addLocationsToFalconGuard to add it.";
+      }
+      throw error;
     }
 
     return await safeParseJson(res);
@@ -1875,6 +1942,31 @@ export async function searchForLocalFalconBusinessLocation(
 }
 
 /**
+ * Says when a business search left matches out because they are already saved.
+ *
+ * LF.internal's text search counts every match in `data.true_count`, but lists (and
+ * counts in `data.count`) only those not yet saved in the account. A short or empty
+ * list then reads as "not found" and invites another paid search. When both counts
+ * are numbers and true_count is the larger, this adds `already_saved_matches` and
+ * appends a sentence to `note`, after any note already there. Any other reply (no
+ * true_count, equal counts, true_count below count) is returned unchanged.
+ */
+export function withSavedMatchNote<T extends Record<string, any>>(resp: T): T {
+  const count = resp?.data?.count;
+  const trueCount = resp?.data?.true_count;
+  if (typeof count !== 'number' || typeof trueCount !== 'number' ||
+      !Number.isFinite(count) || !Number.isFinite(trueCount) || trueCount <= count) {
+    return resp;
+  }
+  const saved = trueCount - count;
+  const note = `${saved} matching result(s) were left out because they are already saved in this account. Use listAllLocalFalconLocations to find them. Searching again costs another 2 credits.`;
+  const existing = typeof resp.note === 'string' && resp.note.trim() ? `${resp.note} ` : '';
+  return { ...resp, already_saved_matches: saved, note: `${existing}${note}` };
+}
+
+const APPLE_LOCATION_MISSING_FIELD = new Set(['MISSING_NAME', 'MISSING_LAT', 'MISSING_LNG']);
+
+/**
  * Saves a business location to your Local Falcon account.
  * @param {string} apiKey - Your Local Falcon API key
  * @param {string} platform - The platform to add the location from ("google" or "apple")
@@ -1916,7 +2008,13 @@ export async function saveLocalFalconBusinessLocationToAccount(
     const data = await safeParseJson(response);
 
     if (!response.ok) {
-      throw parseApiError(response.status, data);
+      const error = parseApiError(response.status, data);
+      // LF.api refuses an Apple location that lacks one of these with a generic
+      // 403 "no permission" message; only its `error` field says which is missing.
+      if (error.codeDesc && APPLE_LOCATION_MISSING_FIELD.has(error.codeDesc)) {
+        error.message = 'Apple locations need a name, latitude and longitude. Pass name, lat and lng from the search result.';
+      }
+      throw error;
     }
 
     return data;
@@ -2835,11 +2933,33 @@ function appendFormValue(form: FormData, key: string, value: unknown): void {
   form.append(key, String(value));
 }
 
+// Link statuses where nothing is broken and the user has nothing to repair: the
+// business simply isn't one the connected Google account covers (yet).
+const GBP_EXPECTED_LINK_STATUSES = new Set(["not_managed", "no_google", "importing"]);
+const GBP_NOT_LINKED_EXPECTED =
+  "This is expected, not a fault: only the live Google profile tools need a business the connected Google account manages. Scans, reports and review analysis work for any business.";
+
+/** Adds one sentence to a not-linked refusal so it isn't reported as an outage. Still an error. */
+function explainGbpNotLinked(error: LocalFalconApiError): LocalFalconApiError {
+  if (
+    error.codeDesc === "GBP_NOT_LINKED" &&
+    error.serverMessage &&
+    GBP_EXPECTED_LINK_STATUSES.has(error.gbpLinkStatus ?? "")
+  ) {
+    error.message = `${error.message} ${GBP_NOT_LINKED_EXPECTED}`;
+  }
+  return error;
+}
+
 /**
  * Shared transport for every /v2/gbp/* endpoint.
  *
  * Empty, null and undefined params are dropped rather than sent blank, matching
  * the `if (value)` convention used by the rest of this module.
+ *
+ * Every refusal THROWS, whatever the reason. All 21 Business Profile tools return
+ * what this returns, and the six write tools reach it only after the approval gate
+ * has passed, so a non-error return here would make a refused edit look done.
  */
 async function gbpRequest(
   apiKey: string,
@@ -2866,7 +2986,7 @@ async function gbpRequest(
     const data = await safeParseJson(response);
 
     if (!response.ok) {
-      throw parseApiError(response.status, data);
+      throw explainGbpNotLinked(parseApiError(response.status, data));
     }
 
     return data;
