@@ -1533,27 +1533,17 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         };
       }
 
-      try {
-        const resp = await saveLocalFalconBusinessLocationToAccount(apiKey, platform, placeId, handleNullOrUndefined(name), handleNullOrUndefined(lat?.toString()), handleNullOrUndefined(lng?.toString()));
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(resp, null, 2),
-            },
-          ],
-        };
-      } catch (error: any) {
-        console.error("saveLocalFalconBusinessLocationToAccount error:", error);
-        return {
-          content: [
-            {
-              type: "text",
-              text: "Failed to save business location. Please try again.",
-            },
-          ],
-        };
-      }
+      // A failure is thrown, like every other tool, so it reaches the client as an
+      // error with its real reason (and the ChatGPT profile's own failure policy).
+      const resp = await saveLocalFalconBusinessLocationToAccount(apiKey, platform, placeId, handleNullOrUndefined(name), handleNullOrUndefined(lat?.toString()), handleNullOrUndefined(lng?.toString()));
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(resp, null, 2),
+          },
+        ],
+      };
     }
   );
 

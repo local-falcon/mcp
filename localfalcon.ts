@@ -1739,7 +1739,14 @@ export async function fetchLocalFalconGuardReport(apiKey: string, placeId: strin
 
     if (!res.ok) {
       const errorText = await res.text();
-      throw parseApiError(res.status, errorText);
+      // parseApiError's 404 text is written for report keys. It still runs first,
+      // so the ChatGPT profile gets its neutral message (rejectChatGptApiFailure).
+      const error = parseApiError(res.status, errorText);
+      if (res.status === 404) {
+        error.message =
+          "This location isn't being monitored by Falcon Guard, or the Place ID is wrong. Use listLocalFalconGuardReports to see monitored locations, or addLocationsToFalconGuard to add it.";
+      }
+      throw error;
     }
 
     return await safeParseJson(res);
@@ -1957,6 +1964,8 @@ export function withSavedMatchNote<T extends Record<string, any>>(resp: T): T {
   return { ...resp, already_saved_matches: saved, note: `${existing}${note}` };
 }
 
+const APPLE_LOCATION_MISSING_FIELD = new Set(['MISSING_NAME', 'MISSING_LAT', 'MISSING_LNG']);
+
 /**
  * Saves a business location to your Local Falcon account.
  * @param {string} apiKey - Your Local Falcon API key
@@ -1999,7 +2008,13 @@ export async function saveLocalFalconBusinessLocationToAccount(
     const data = await safeParseJson(response);
 
     if (!response.ok) {
-      throw parseApiError(response.status, data);
+      const error = parseApiError(response.status, data);
+      // LF.api refuses an Apple location that lacks one of these with a generic
+      // 403 "no permission" message; only its `error` field says which is missing.
+      if (error.codeDesc && APPLE_LOCATION_MISSING_FIELD.has(error.codeDesc)) {
+        error.message = 'Apple locations need a name, latitude and longitude. Pass name, lat and lng from the search result.';
+      }
+      throw error;
     }
 
     return data;
