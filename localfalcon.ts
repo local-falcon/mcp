@@ -1898,6 +1898,29 @@ export async function searchForLocalFalconBusinessLocation(
 }
 
 /**
+ * Says when a business search left matches out because they are already saved.
+ *
+ * LF.internal's text search counts every match in `data.true_count`, but lists (and
+ * counts in `data.count`) only those not yet saved in the account. A short or empty
+ * list then reads as "not found" and invites another paid search. When both counts
+ * are numbers and true_count is the larger, this adds `already_saved_matches` and
+ * appends a sentence to `note`, after any note already there. Any other reply (no
+ * true_count, equal counts, true_count below count) is returned unchanged.
+ */
+export function withSavedMatchNote<T extends Record<string, any>>(resp: T): T {
+  const count = resp?.data?.count;
+  const trueCount = resp?.data?.true_count;
+  if (typeof count !== 'number' || typeof trueCount !== 'number' ||
+      !Number.isFinite(count) || !Number.isFinite(trueCount) || trueCount <= count) {
+    return resp;
+  }
+  const saved = trueCount - count;
+  const note = `${saved} matching result(s) were left out because they are already saved in this account. Use listAllLocalFalconLocations to find them. Searching again costs another 2 credits.`;
+  const existing = typeof resp.note === 'string' && resp.note.trim() ? `${resp.note} ` : '';
+  return { ...resp, already_saved_matches: saved, note: `${existing}${note}` };
+}
+
+/**
  * Saves a business location to your Local Falcon account.
  * @param {string} apiKey - Your Local Falcon API key
  * @param {string} platform - The platform to add the location from ("google" or "apple")

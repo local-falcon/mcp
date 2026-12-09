@@ -23,6 +23,8 @@ const SEARCH_OK: Reply = {
 };
 let places: Reply = PLACES_OK;
 let search: Reply = SEARCH_OK;
+// When set, the search request never gets a reply: the fetch rejects with this instead.
+let searchFailure: Error | undefined;
 
 mock.module("node-fetch", () => ({
   default: async (url: unknown, init?: { body?: unknown }) => {
@@ -32,6 +34,7 @@ mock.module("node-fetch", () => ({
       for (const [key, value] of init.body.entries()) fields[key] = String(value);
     }
     requests.push({ url: parsed, fields });
+    if (searchFailure && parsed.pathname.startsWith("/v2/locations/search")) throw searchFailure;
     const reply = parsed.pathname.startsWith("/v1/places") ? places
       : parsed.pathname.startsWith("/v2/locations/search") ? search
       : { status: 404, body: { code: 404, success: false, message: "unexpected endpoint in test" } };
@@ -69,6 +72,7 @@ afterEach(async () => {
   requests.length = 0;
   places = PLACES_OK;
   search = SEARCH_OK;
+  searchFailure = undefined;
 });
 
 async function lookup(args: Record<string, unknown>) {
@@ -151,4 +155,101 @@ describe("other /v1/places errors behave as before (no fallback)", () => {
       expect(paths()).toEqual(["/v1/places"]);
     });
   }
+});
+
+// LF.internal's text search counts every match in data.true_count but lists (and counts
+// in data.count) only the ones not already saved in the account. Without a note, an
+// empty or short list reads as "not found" and invites another 2-credit search.
+describe("business search says when matches were left out because they are already saved", () => {
+  const savedNote = (n: number) =>
+    `${n} matching result(s) were left out because they are already saved in this account. Use listAllLocalFalconLocations to find them. Searching again costs another 2 credits.`;
+  const reply = (data: Record<string, unknown>): Reply => ({
+    status: 200,
+    body: { code: 200, code_desc: false, success: true, message: "", parameters: { term: "Joe's Coffee" }, data },
+  });
+  async function searchTool() {
+    const client = await connect();
+    const result: any = await client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term: "Joe's Coffee", platform: "google" } });
+    return { result, text: String(result.content?.[0]?.text ?? "") };
+  }
+
+  test("count 0 of true_count 2: the note and already_saved_matches are added, the reply is otherwise intact", async () => {
+    search = reply({ count: 0, true_count: 2, results: [] });
+    const { result, text } = await searchTool();
+    expect(result.isError).toBeFalsy();
+    const { already_saved_matches, note, ...rest } = JSON.parse(text);
+    expect(already_saved_matches).toBe(2);
+    expect(note).toBe(savedNote(2));
+    expect(rest).toEqual(search.body as any);
+    expect(paths()).toEqual(["/v2/locations/search"]);
+  });
+
+  test("some listed, one left out", async () => {
+    search = reply({ count: 2, true_count: 3, results: [{ place_id: "a" }, { place_id: "b" }] });
+    const body = JSON.parse((await searchTool()).text);
+    expect(body.already_saved_matches).toBe(1);
+    expect(body.note).toBe(savedNote(1));
+    expect(body.data.results).toHaveLength(2);
+  });
+
+  const unchanged: Array<[string, Record<string, unknown>]> = [
+    ["equal counts", { count: 3, true_count: 3, results: [{ place_id: "a" }, { place_id: "b" }, { place_id: "c" }] }],
+    ["nothing found at all", { count: 0, true_count: 0, results: [] }],
+    ["no true_count field", { count: 0, results: [] }],
+    ["no count field", { true_count: 2, results: [] }],
+    ["true_count below count (never a negative number)", { count: 5, true_count: 2, results: [] }],
+    ["counts that are not numbers", { count: "0", true_count: "2", results: [] }],
+    ["a null true_count", { count: 0, true_count: null, results: [] }],
+  ];
+  for (const [name, data] of unchanged) {
+    test(`${name}: the reply is passed through unchanged`, async () => {
+      search = reply(data);
+      const { result, text } = await searchTool();
+      expect(result.isError).toBeFalsy();
+      expect(JSON.parse(text)).toEqual(search.body as any);
+      expect(text).not.toContain("already_saved_matches");
+      expect(text).not.toContain("note");
+    });
+  }
+
+  test("a reply with no data object is passed through unchanged", async () => {
+    search = { status: 200, body: { code: 200, success: true, message: "" } };
+    expect(JSON.parse((await searchTool()).text)).toEqual(search.body as any);
+  });
+
+  test("On-Demand fallback: the fallback note stays first, then the saved-match note", async () => {
+    places = ON_DEMAND_REFUSAL;
+    search = reply({ count: 0, true_count: 1, results: [] });
+    const { result, text } = await lookup({ query: "Joe's Coffee" });
+    expect(result.isError).toBeFalsy();
+    const body = JSON.parse(text);
+    expect(body.fallback).toBe("standard_location_search");
+    expect(body.already_saved_matches).toBe(1);
+    expect(body.note).toBe(`This account doesn't have On-Demand API access, so this used the standard business search, which costs 2 Local Falcon credits. ${savedNote(1)}`);
+    const { fallback: _f, note: _n, already_saved_matches: _a, ...rest } = body;
+    expect(rest).toEqual(search.body as any);
+  });
+});
+
+// Pins today's behaviour, not a change: a search whose request times out may already
+// have been charged, so it must not be sent again by the retry loop.
+describe("a business search that times out is submitted exactly once", () => {
+  test("the timeout surfaces as an error and the search is not retried", async () => {
+    // What node-fetch rejects with when fetchWithTimeout's 30 s timer aborts the request.
+    searchFailure = Object.assign(new Error("The user aborted a request."), { name: "AbortError" });
+    const client = await connect();
+    const result: any = await client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term: "Joe's Coffee", platform: "google" } });
+    expect(result.isError).toBe(true);
+    expect(String(result.content?.[0]?.text)).toBe("Request timed out after 30000ms");
+    expect(paths()).toEqual(["/v2/locations/search"]);
+  });
+
+  test("the same through the On-Demand fallback", async () => {
+    places = ON_DEMAND_REFUSAL;
+    searchFailure = Object.assign(new Error("The user aborted a request."), { name: "AbortError" });
+    const { result, text } = await lookup({ query: "Joe's Coffee" });
+    expect(result.isError).toBe(true);
+    expect(text).toBe("Request timed out after 30000ms");
+    expect(paths()).toEqual(["/v1/places", "/v2/locations/search"]);
+  });
 });

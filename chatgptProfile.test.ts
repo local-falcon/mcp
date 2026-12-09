@@ -696,3 +696,16 @@ describe("ChatGPT Business Profile not-linked refusals", () => {
     expect(textOf(result)).toBe("Local Falcon could not complete this request. Check the requested parameters and account access.");
   });
 });
+
+describe("ChatGPT business search saved-match note", () => {
+  test("the note is delivered and stays neutral", async () => {
+    const client = await connect("chatgpt");
+    responseBody = { code: 200, success: true, message: "", data: { count: 0, true_count: 2, results: [] } };
+    const result = await client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term: "Coffee", platform: "google" } });
+    expect(result.isError).toBeFalsy();
+    const body = payload(result);
+    expect(body.already_saved_matches).toBe(2);
+    expect(body.note).toBe("2 matching result(s) were left out because they are already saved in this account. Use listAllLocalFalconLocations to find them. Searching again costs another 2 credits.");
+    expect(body.note).not.toMatch(/plan|pricing|upgrade|purchase/i);
+  });
+});
