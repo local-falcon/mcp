@@ -10,10 +10,13 @@ let responseStatus = 200;
 const requests: string[] = [];
 const requestHeaders: Array<Record<string, string>> = [];
 let denyOtherAccount = false;
+// Holds every stubbed API reply back by this long, so a test can keep a request in flight.
+let responseDelayMs = 0;
 mock.module("node-fetch", () => ({
   default: async (url: unknown, options: any) => {
     requests.push(String(url));
     requestHeaders.push(options.headers);
+    if (responseDelayMs) await new Promise(resolve => setTimeout(resolve, responseDelayMs));
     const denied = denyOtherAccount && options.headers.Authorization !== "Bearer owner-fixture-key";
     const status = denied ? 403 : responseStatus;
     const body = denied ? { success: false, message: "This resource belongs to a different account", data: { private_report: "must-not-be-delivered" } } : typeof responseBody === "function" ? responseBody(String(url)) : responseBody;
@@ -49,6 +52,7 @@ afterEach(async () => {
   requests.length = 0;
   requestHeaders.length = 0;
   denyOtherAccount = false;
+  responseDelayMs = 0;
   responseBody = {};
   responseStatus = 200;
 });
@@ -290,7 +294,19 @@ describe("authenticated HTTP session profiles", () => {
       await (await send(call, sid, { origin: "https://claude.ai" })).json();
       expect(requests.at(-1)).toContain("request_source=chatgpt");
       manager.remove(sid);
-      const [recovered, concurrentRecovery] = await Promise.all([send(list, sid), send(list, sid)]);
+      // Two requests arrive together for the removed session. The stubbed key
+      // check is held open so the second one always joins the first one's
+      // recovery instead of depending on timing. Each request needs its own
+      // JSON-RPC id, as the protocol requires: the SDK transport routes a reply
+      // to its HTTP response by request id, so two in-flight requests sharing an
+      // id on one session leave one of them without a reply.
+      const validationsBefore = requests.length;
+      responseDelayMs = 100;
+      const [recovered, concurrentRecovery] = await Promise.all([send(list, sid), send({ ...list, id: 20 }, sid)]);
+      responseDelayMs = 0;
+      // One shared recovery: the key was checked once, not once per request.
+      expect(requests.length - validationsBefore).toBe(1);
+      expect(concurrentRecovery.status).toBe(200);
       expect((await concurrentRecovery.json()).result.tools).toHaveLength(60);
       expect(recovered.status).toBe(200);
       expect((await recovered.json()).result.tools).toHaveLength(60);

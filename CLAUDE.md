@@ -543,11 +543,34 @@ and a session count, which was not enough to tell a leak from a high baseline. U
 server `heapUsedPctOfLimit` and the 80% warning do not show how close the instance is to running
 out of memory. Compare `rssMb` with the instance's memory instead.
 
-**Known gap:** auto-recovery (`attemptSessionRecovery`) currently returns 404 — the private-field
-poke at `_webStandardTransport` no longer suffices under SDK 1.30. Recovery runs and registers the
-session, but the SDK's `handleRequest` rejects it. Clients recover by re-initializing, so the
-effect is one wasted round-trip rather than a hard failure, but the shorter idle timeout leans on
-this path more than the old 8 h one did. Worth fixing via the SDK's public API.
+**Session auto-recovery (`attemptSessionRecovery`) works for sessions this process removed.** An
+earlier note here said it always returned 404. That is no longer true under SDK 1.31; the
+"authenticated HTTP session profiles" test in `chatgptProfile.test.ts` pins it. When a session is
+removed (idle sweep, eviction at the cap, transport close), `SessionManager` keeps an in-memory
+binding for 24 h: a hash of the API key, the request source and the profile. A later `POST /mcp`
+naming that session ID with the same Bearer token re-checks the key against the API, rebuilds the
+transport under the same session ID and answers the request with `200`. Requests that arrive
+together for the same removed session share one recovery.
+
+| Request for a session that is not live | Response |
+|---|---|
+| Same key, binding retained, same profile | `200`, session rebuilt with its original profile |
+| No binding: unknown ID, or the process restarted (every deploy) | `404`, client must send a new `initialize` |
+| A normal-profile session whose caller is now identified as ChatGPT | `404`, client must send a new `initialize` |
+| A different API key | `403` |
+| More than 5 recoveries for one key in a minute | `429` |
+| Key rejected by the API | `401` |
+
+The rebuilt transport is still marked initialized by writing the SDK's private
+`_webStandardTransport` fields, because the SDK has no public way to resume a session. An SDK
+upgrade can break that, and the test above is the guard. The `GET /mcp` path calls the same
+function but has no test.
+
+**Request IDs must be unique among a session's in-flight requests.** The SDK transport routes each
+reply to its HTTP response by JSON-RPC id, so two requests in flight on one session with the same
+id leave one of them unanswered until the client gives up. The protocol forbids reusing an id
+within a session, so this is a client fault. It is most likely to show right after a recovery,
+which releases the waiting requests at the same moment.
 
 ## Release & Deployment
 
