@@ -1,0 +1,63 @@
+name: CI
+
+# Checks that run on every pull request and on every push to main.
+# No secrets are used, so this is safe to run for pull requests from forks.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check version files agree
+        run: node scripts/check-versions.mjs
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      # TODO: add the test suite. `bun test` is left out for now because it does
+      # not pass on main as it stands (seen on Windows with Bun 1.4.4; not yet
+      # tried on Linux):
+      #
+      #   chatgptProfile.test.ts
+      #   "authenticated HTTP session profiles > source selects actual registries,
+      #    sticks through recovery, and rejects unsafe transitions/ownership"
+      #   times out after 5000ms. It passes when run on its own and hangs when it
+      #   runs after the "ChatGPT result and error boundary" tests in the same
+      #   file: of the two simultaneous requests that recover a removed session,
+      #   one never gets a response.
+      #
+      # The suite also needs the widget built first, or the test "both hosts
+      # receive the same bounded geo-grid CSP and existing UI resource" fails
+      # with "Geo-grid widget HTML not found". The build needs no API key for
+      # this (the key defaults to an empty string).
+      #
+      # Once the hanging test is fixed, enable:
+      #
+      # - name: Setup Bun
+      #   uses: oven-sh/setup-bun@v2
+      #
+      # - name: Build the widget (no API key needed for tests)
+      #   run: npm run build:ui
+      #
+      # - name: Test
+      #   run: bun test
