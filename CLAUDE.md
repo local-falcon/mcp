@@ -5,9 +5,9 @@
 This is the **Local Falcon MCP Server** (`@local-falcon/mcp`), a Model Context Protocol server that wraps the [Local Falcon API](https://docs.localfalcon.com). It enables AI agents to run geo-grid rank tracking scans, retrieve reports, manage campaigns, monitor Google Business Profiles, and analyze competitive positioning across AI search platforms, Google Maps, and Apple Maps.
 
 **Package:** [`@local-falcon/mcp`](https://www.npmjs.com/package/@local-falcon/mcp) (npm)
-**Version:** 1.4.22
+**Version:** 1.4.23
 **License:** MIT
-**Runtime:** Node.js 18+
+**Runtime:** Node.js 20+
 **Language:** TypeScript (strict mode)
 
 ## Architecture
@@ -34,10 +34,33 @@ oauth/            → OAuth 2.1 authorization server (routes, provider, config, 
 | Component | Details |
 |---|---|
 | Rate Limiter | Sliding window, 5 requests per 1000ms |
-| Retry | Exponential backoff, 3 retries, 1s initial delay. Retries on network errors, timeouts, 5xx responses |
+| Retry | `withRetry`: up to 3 retries, waiting 1 s, 2 s, then 4 s. `isRetryableError` retries an error whose message contains `network`, `timeout` or `API error: 5`. See "What is retried" below |
 | Timeout | 30s default (`DEFAULT_TIMEOUT_MS`), 60s for long operations (`LONG_OPERATION_TIMEOUT_MS`) |
 | JSON Parsing | `safeParseJson()` helper with error logging |
 | Attribution | `request_source` stamped on every API call — see below |
+
+### What is retried
+
+- **Network errors** (message contains `network`): retried by every function that uses `withRetry`.
+- **Timeouts are not retried.** `fetchWithTimeout` reports one as `Request timed out after Nms`,
+  which contains none of the three markers. A timed-out request may have reached the API.
+- **5xx replies** are retried only where the reply is parsed inside the `withRetry` callback, so
+  that the `Local Falcon API error: 5xx` error is thrown inside it: the report, list, Knowledge
+  Base and On-Demand reads. Campaign create/update/pause/resume/reactivate, Falcon Guard actions,
+  saving a location, account info, reviews analysis and every Business Profile call (`gbpRequest`)
+  parse the reply outside the callback, so a 5xx there is reported, not retried. Their network
+  errors are still retried.
+- **Business Profile calls that add something are sent once:** `create-post`, `create-media`,
+  `create-link` and `add-services` (`GBP_SEND_ONCE` in `localfalcon.ts`). A retry after a dropped
+  connection could publish the same post, photo, link or service twice. A transport failure there
+  is reported as "result is unknown, check the profile before trying again". Updates, deletes,
+  review replies and reads keep the shared retry.
+- **Never retried:** `runLocalFalconScan`, `runLocalFalconCampaign`, `submitLocalFalconFeedback`
+  and `searchForLocalFalconBusinessLocation`. Each calls `fetchWithTimeout` once, because a
+  request that failed after it left may already have been acted on: a scan or campaign run spends
+  credits, a submission emails the team, and each submitted search costs 2 credits. The failure
+  is reported instead. The On-Demand fallback in `getLocalFalconGoogleBusinessLocations` uses
+  the same search function.
 
 ### Request Source Attribution
 
@@ -341,7 +364,7 @@ Every registered tool declares readOnlyHint, openWorldHint, and destructiveHint 
 
 ## Trusted ChatGPT Profile
 
-See README.md deployment profiles for the canonical profile counts and deployment checklist. The same MCP endpoint selects the ChatGPT tool set for authenticated sessions identified as chatgpt by the existing requestSource.ts attribution; other clients receive the normal profile. Bind the profile after authentication/session ownership checks and preserve it through supported session recovery. Reuse the existing attribution rather than adding another detector, route, or profile environment variable.
+The normal profile registers 63 tools and the ChatGPT profile 60; the public README states only that. The same MCP endpoint selects the ChatGPT tool set for authenticated sessions identified as chatgpt by the existing requestSource.ts attribution; other clients receive the normal profile. Bind the profile after authentication/session ownership checks and preserve it through supported session recovery. Reuse the existing attribution rather than adding another detector, route, or profile environment variable.
 
 Only the three separately Stripe-metered On-Demand tools are excluded. Grid generation and the 2-existing-credit business search remain. ChatGPT KB search and direct retrieval share the hardcoded denylist 15, 16, 23, 37, 57, 81; articles 28, 50, and 58 remain accessible. Normal KB access is unchanged. ChatGPT failures are normalized, including HTTP-200 success:false responses, and account output cannot fall back to the whole raw account response.
 
@@ -503,6 +526,7 @@ session, and auto-recovery mints another up to 5×/min/key — while retention w
 | Idle time before a session is swept | 1 h | `SESSION_INACTIVITY_TIMEOUT_MS` |
 | Sweep frequency (must be well under the timeout) | 5 min | `INACTIVITY_CHECK_INTERVAL_MS` |
 | Full request/response body logging | off | `DEBUG_PAYLOAD_LOGGING` |
+| The instance's memory limit in MB, for the memory warning and `/healthz` | unset: the runtime's own figure, else unknown | `MEMORY_LIMIT_MB` |
 
 These are the defaults in `index.ts`. A deployment can override each one through its env var, so
 read the values in force from `/healthz` (`maxSessions`, `sessionInactivityTimeoutMs`) rather than
@@ -535,19 +559,60 @@ events per stream in ring buffers (256/stream, 1024/store, oldest-first eviction
 is bounded by the cap rather than by history. Its fill path is currently gated off by
 `enableJsonResponse: true`, so this is closing a latent cliff rather than an active leak.
 
-**`/healthz` reports memory** — `rssMb`, `heapUsedMb`, `heapTotalMb`, `heapLimitMb`, `externalMb`
-and `heapUsedPctOfLimit` under `memory`, plus `transports`, `maxSessions` and buffered-event
-totals — and a warning is logged above 80% of the heap limit. Previously it reported only uptime
-and a session count, which was not enough to tell a leak from a high baseline. Under Bun,
-`heapLimitMb` is Bun's own figure and not the container's limit (see above), so on the hosted
-server `heapUsedPctOfLimit` and the 80% warning do not show how close the instance is to running
-out of memory. Compare `rssMb` with the instance's memory instead.
+**`/healthz` reports memory** — `rssMb`, `heapUsedMb`, `heapTotalMb`, `heapLimitMb`, `externalMb`,
+`heapUsedPctOfLimit`, `limitMb` and `rssPctOfLimit` under `memory`, plus `transports`,
+`maxSessions` and buffered-event totals. Previously it reported only uptime and a session count,
+which was not enough to tell a leak from a high baseline. Under Bun, `heapLimitMb` is Bun's own
+figure and not the container's limit (see above), so on the hosted server `heapUsedPctOfLimit`
+does not show how close the instance is to running out of memory. `rssPctOfLimit` does, when the
+limit is known.
 
-**Known gap:** auto-recovery (`attemptSessionRecovery`) currently returns 404 — the private-field
-poke at `_webStandardTransport` no longer suffices under SDK 1.30. Recovery runs and registers the
-session, but the SDK's `handleRequest` rejects it. Clients recover by re-initializing, so the
-effect is one wasted round-trip rather than a hard failure, but the shorter idle timeout leans on
-this path more than the old 8 h one did. Worth fixing via the SDK's public API.
+**The memory limit and the warning (`memoryLimit.ts`).** `memoryLimitBytes()` resolves the limit
+in this order:
+
+1. `MEMORY_LIMIT_MB`, when it is a positive number.
+2. `process.constrainedMemory()`, when the runtime has it and it returns a positive value below
+   the machine's total memory. With no container limit Node returns 0 and Bun returns the
+   machine's total (both seen locally), and neither counts as a limit.
+3. Otherwise unknown. The machine's total memory is never used as a stand-in, and cgroup files
+   are not read.
+
+`/healthz` shows the result as `memory.limitMb` and `memory.rssPctOfLimit`; both are `null` when
+the limit is unknown. Every sweep (`INACTIVITY_CHECK_INTERVAL_MS`) logs one `[Memory]` warning
+when memory is at or above 80%: of resident memory against the limit when the limit is known,
+otherwise of the heap against V8's limit as before. With a known limit the heap figure no longer
+triggers a warning on its own. Whether Bun reports the container's limit on the hosted server has
+not been checked there; if `/healthz` shows `limitMb: null`, set `MEMORY_LIMIT_MB` to the
+instance's memory.
+
+**Session auto-recovery (`attemptSessionRecovery`) works for sessions this process removed.** An
+earlier note here said it always returned 404. That is no longer true under SDK 1.31; the
+"authenticated HTTP session profiles" test in `chatgptProfile.test.ts` pins it. When a session is
+removed (idle sweep, eviction at the cap, transport close), `SessionManager` keeps an in-memory
+binding for 24 h: a hash of the API key, the request source and the profile. A later `POST /mcp`
+naming that session ID with the same Bearer token re-checks the key against the API, rebuilds the
+transport under the same session ID and answers the request with `200`. Requests that arrive
+together for the same removed session share one recovery.
+
+| Request for a session that is not live | Response |
+|---|---|
+| Same key, binding retained, same profile | `200`, session rebuilt with its original profile |
+| No binding: unknown ID, or the process restarted (every deploy) | `404`, client must send a new `initialize` |
+| A normal-profile session whose caller is now identified as ChatGPT | `404`, client must send a new `initialize` |
+| A different API key | `403` |
+| More than 5 recoveries for one key in a minute | `429` |
+| Key rejected by the API | `401` |
+
+The rebuilt transport is still marked initialized by writing the SDK's private
+`_webStandardTransport` fields, because the SDK has no public way to resume a session. An SDK
+upgrade can break that, and the test above is the guard. The `GET /mcp` path calls the same
+function but has no test.
+
+**Request IDs must be unique among a session's in-flight requests.** The SDK transport routes each
+reply to its HTTP response by JSON-RPC id, so two requests in flight on one session with the same
+id leave one of them unanswered until the client gives up. The protocol forbids reusing an id
+within a session, so this is a client fault. It is most likely to show right after a recovery,
+which releases the waiting requests at the same moment.
 
 ## Release & Deployment
 
@@ -589,8 +654,9 @@ mcpb pack . local-falcon-mcp.mcpb      # Create .mcpb bundle
 ## Development
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 20+ (the locked `marked`, `@modelcontextprotocol/ext-apps` and `@hono/node-server` require it; `package.json` `engines` and `manifest.json` say the same)
 - TypeScript 5.8+
+- Bun, for the `start*`, `inspector` and `test` scripts (they call `bun`). The built `dist/index.js` runs on Node alone.
 
 ### Setup
 ```bash
@@ -652,6 +718,7 @@ npm run docker:run
 | `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token |
 | `feedbackScreenshots.ts` | Validates feedback screenshots (ChatGPT uploads, STDIO paths, base64) into data URIs; public-address-only downloads |
 | `eventStore.ts` | Bounded resumability buffer — replaces the SDK's unbounded example store |
+| `memoryLimit.ts` | Resolves the instance's memory limit (`MEMORY_LIMIT_MB`, else the runtime's figure) and builds the memory-pressure warning |
 | `requestSource.ts` | Resolves which client is calling; carries it in AsyncLocalStorage for `request_source` |
 | `oauth/` | OAuth 2.1 implementation (authorization, tokens, PKCE, client registration) |
 | `package.json` | Package config, scripts, dependencies |
@@ -747,3 +814,55 @@ ChatGPT's OAuth dialog enters an infinite React render loop in normal Chrome ses
 ### Error Handling in Tool Responses
 
 ChatGPT-facing Local Falcon failures are normalized for both non-2xx responses and HTTP-200 payloads with `success:false`. Do not return raw upstream commerce HTML, purchase/checkout links, or upgrade prompts. Use authoritative credit requirements/balances only when present; otherwise use the neutral insufficient-credit fallback. Normal-profile behavior is preserved.
+
+**A refusal is always an error.** Every case below returns `isError`, and `gbpRequest` throws for
+every refusal: the six Business Profile write tools return what it returns after the approval gate
+has passed, so a normal result would make a refused edit look done.
+
+**Error text is load-bearing.** `isRetryableError` (`localfalcon.ts`) and the heatmap's
+`isPermissionError` (`ui/geogrid-heatmap/report-loader.ts`) match on message wording. Change
+wording only for a named case, and keep the tests that pin the old markers.
+
+**Normal profile (`parseApiError`, `localfalcon.ts`).** LF.api's machine-readable reason
+(`code_desc`, or the older `error` field) and `gbp_link_status` ride on the error as `codeDesc`
+and `gbpLinkStatus`. The message changes only for these cases, checked in this order:
+
+| Case | Message |
+|---|---|
+| `code_desc` `GBP_QUOTA_EXCEEDED`, any status | Google is limiting requests; wait about a minute |
+| `GBP_NOT_LINKED` | LF.api's own message alone. For `gbp_link_status` `not_managed`, `no_google` or `importing`, `gbpRequest` appends "This is expected, not a fault: …" |
+| `GBP_REAUTH_REQUIRED` carrying LF.api's reconnect guidance ("needs to be reconnected") | That guidance alone |
+| 403 whose message is about credits | `Not enough credits. ` + the message |
+| 429 naming a per-day or per-hour limit | `Limit reached. ` + the message |
+| Anything else | Unchanged: `Invalid request (400). (Server: …)`, `Access denied. …`, `Local Falcon API error: 5xx …` |
+
+`GBP_PERMISSION_DENIED`, `GBP_INVALID_REQUEST`, `GBP_REQUEST_FAILED`, and `GBP_REAUTH_REQUIRED`
+with Google's own text, keep the unchanged wording: their messages are Google's raw text or
+one-line validation messages, not guidance.
+
+Other named cases:
+- **A reply that is not JSON** (`unreadableReplyError`): 500 and above says "Local Falcon had a
+  temporary problem (HTTP n)"; 400 to 499 says the reply "could not be read (HTTP n)"; below 400
+  no HTTP error is claimed.
+- **`getLocalFalconGuardReport` 404**: says the location is not monitored by Falcon Guard and
+  names the tools that help, instead of the report-key text.
+- **`saveLocalFalconBusinessLocationToAccount`**: failures surface as errors with their own
+  message. `error` `MISSING_NAME` / `MISSING_LAT` / `MISSING_LNG` (which LF.api words as a
+  permission problem) says what an Apple location needs.
+- **Business search** (`withSavedMatchNote`): when `data.true_count` is above `data.count`, the
+  reply gains `already_saved_matches` and a note that those matches are already saved. This is a
+  normal result, not an error. The 2-credit charge is by design and is not changed.
+
+**ChatGPT profile (`neutralFailure`, `chatgptPolicy.ts`).** The raw reply is classified before the
+API client builds its own error. Machine-readable fields are read first, so wording inside a
+message cannot route a refusal to the wrong sentence:
+
+1. `code_desc` `GBP_NOT_LINKED`: one of four neutral texts chosen by `gbp_link_status`.
+2. `code_desc` `GBP_QUOTA_EXCEEDED`: Google is limiting requests; wait about a minute.
+3. `error` `MISSING_NAME` / `MISSING_LAT` / `MISSING_LNG`: what an Apple location needs.
+4. Otherwise by the text of the reply, in this order: credit shortfall, per-day or per-hour
+   limit, entitlement, rate limit, not found, not authorized, could not be confirmed (timeouts),
+   generic. LF.api's `parameters` echo of the request is left out of that text, so a search term
+   or message containing "plan" or "per hour" cannot choose the sentence.
+
+New ChatGPT text adds no plan, pricing, upgrade or purchase wording.

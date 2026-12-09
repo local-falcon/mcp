@@ -231,8 +231,49 @@ describe("business search says when matches were left out because they are alrea
   });
 });
 
-// Pins today's behaviour, not a change: a search whose request times out may already
-// have been charged, so it must not be sent again by the retry loop.
+// The search costs 2 credits each time it is submitted. A connection that drops
+// after the request has left can still have been charged, so the search is sent
+// once and the failure is reported, never sent again by the retry loop.
+describe("a business search that fails on the network is submitted exactly once", () => {
+  // What node-fetch rejects with when the connection drops. The retry loop treats
+  // any error whose message contains "network" as worth another attempt.
+  const dropped = () => Object.assign(
+    new Error("request to https://api.localfalcon.com/v2/locations/search failed, reason: Client network socket disconnected before secure TLS connection was established"),
+    { name: "FetchError", type: "system", code: "ECONNRESET" },
+  );
+
+  // The long timeouts only matter if the retry comes back: its backoff takes 7 s,
+  // and the test should then fail on the request count rather than on the clock.
+  test("the network error surfaces as an error and the search is not retried", async () => {
+    searchFailure = dropped();
+    const client = await connect();
+    const result: any = await client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term: "Joe's Coffee", platform: "google" } });
+    expect(result.isError).toBe(true);
+    expect(String(result.content?.[0]?.text)).toContain("Client network socket disconnected");
+    expect(paths()).toEqual(["/v2/locations/search"]);
+  }, 20_000);
+
+  test("the same through the On-Demand fallback", async () => {
+    places = ON_DEMAND_REFUSAL;
+    searchFailure = dropped();
+    const { result, text } = await lookup({ query: "Joe's Coffee" });
+    expect(result.isError).toBe(true);
+    expect(text).toContain("Client network socket disconnected");
+    expect(paths()).toEqual(["/v1/places", "/v2/locations/search"]);
+  }, 20_000);
+
+  test("a search that succeeds is unchanged and sent once", async () => {
+    const client = await connect();
+    const result: any = await client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term: "Joe's Coffee", platform: "google", proximity: "Austin, TX" } });
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(String(result.content?.[0]?.text))).toEqual(SEARCH_OK.body as any);
+    expect(paths()).toEqual(["/v2/locations/search"]);
+    expect(requests[0].fields).toMatchObject({ term: "Joe's Coffee", platform: "google", proximity: "Austin, TX" });
+  });
+});
+
+// A search whose request times out may already have been charged, so it is not
+// sent again either.
 describe("a business search that times out is submitted exactly once", () => {
   test("the timeout surfaces as an error and the search is not retried", async () => {
     // What node-fetch rejects with when fetchWithTimeout's 30 s timer aborts the request.

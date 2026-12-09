@@ -122,15 +122,26 @@ describe("saveLocalFalconBusinessLocationToAccount gives the real reason", () =>
   }
 });
 
-// With the catch gone, the ChatGPT profile's own failure policy answers. These pin
-// what it says today; nothing here is new ChatGPT wording.
-describe("ChatGPT profile: a failed save is an error with the existing neutral texts", () => {
-  test("403 MISSING_NAME", async () => {
-    reply = { status: 403, body: { code: 403, success: false, message: "You do not have permission to access this resource.", error: "MISSING_NAME" } };
-    const { result, text } = await save({ platform: "apple", placeId: "I-apple-fixture" }, "chatgpt");
+// With the catch gone, the ChatGPT profile's own failure policy answers.
+describe("ChatGPT profile: a failed save is an error with a neutral text", () => {
+  // LF.api words a missing Apple field as a permission problem, so this used to
+  // answer "not authorized". Only the raw `error` field says what is missing.
+  for (const code of ["MISSING_NAME", "MISSING_LAT", "MISSING_LNG"]) {
+    test(`403 ${code} says what an Apple location needs`, async () => {
+      reply = { status: 403, body: { code: 403, code_desc: false, success: false, message: "You do not have permission to access this resource.", error: code, parameters: { platform: "apple" }, data: [] } };
+      const { result, text } = await save({ platform: "apple", placeId: "I-apple-fixture" }, "chatgpt");
+      expect(result.isError).toBe(true);
+      expect(text).toBe(APPLE_COPY);
+      expect(text).not.toMatch(/plan|pricing|upgrade|purchase/i);
+      expect(text).not.toContain(OLD_SAVE_COPY);
+    });
+  }
+
+  test("a 403 without one of those codes keeps the not-authorized text", async () => {
+    reply = { status: 403, body: { code: 403, success: false, message: "You do not have permission to access this resource." } };
+    const { result, text } = await save({ platform: "google", placeId: "ChIJ-fixture" }, "chatgpt");
     expect(result.isError).toBe(true);
     expect(text).toBe("This Local Falcon account is not authorized to access the requested resource. Check the connected account and its permissions.");
-    expect(text).not.toContain(OLD_SAVE_COPY);
   });
 
   test("500", async () => {

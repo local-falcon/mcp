@@ -10,10 +10,13 @@ let responseStatus = 200;
 const requests: string[] = [];
 const requestHeaders: Array<Record<string, string>> = [];
 let denyOtherAccount = false;
+// Holds every stubbed API reply back by this long, so a test can keep a request in flight.
+let responseDelayMs = 0;
 mock.module("node-fetch", () => ({
   default: async (url: unknown, options: any) => {
     requests.push(String(url));
     requestHeaders.push(options.headers);
+    if (responseDelayMs) await new Promise(resolve => setTimeout(resolve, responseDelayMs));
     const denied = denyOtherAccount && options.headers.Authorization !== "Bearer owner-fixture-key";
     const status = denied ? 403 : responseStatus;
     const body = denied ? { success: false, message: "This resource belongs to a different account", data: { private_report: "must-not-be-delivered" } } : typeof responseBody === "function" ? responseBody(String(url)) : responseBody;
@@ -49,6 +52,7 @@ afterEach(async () => {
   requests.length = 0;
   requestHeaders.length = 0;
   denyOtherAccount = false;
+  responseDelayMs = 0;
   responseBody = {};
   responseStatus = 200;
 });
@@ -290,7 +294,19 @@ describe("authenticated HTTP session profiles", () => {
       await (await send(call, sid, { origin: "https://claude.ai" })).json();
       expect(requests.at(-1)).toContain("request_source=chatgpt");
       manager.remove(sid);
-      const [recovered, concurrentRecovery] = await Promise.all([send(list, sid), send(list, sid)]);
+      // Two requests arrive together for the removed session. The stubbed key
+      // check is held open so the second one always joins the first one's
+      // recovery instead of depending on timing. Each request needs its own
+      // JSON-RPC id, as the protocol requires: the SDK transport routes a reply
+      // to its HTTP response by request id, so two in-flight requests sharing an
+      // id on one session leave one of them without a reply.
+      const validationsBefore = requests.length;
+      responseDelayMs = 100;
+      const [recovered, concurrentRecovery] = await Promise.all([send(list, sid), send({ ...list, id: 20 }, sid)]);
+      responseDelayMs = 0;
+      // One shared recovery: the key was checked once, not once per request.
+      expect(requests.length - validationsBefore).toBe(1);
+      expect(concurrentRecovery.status).toBe(200);
       expect((await concurrentRecovery.json()).result.tools).toHaveLength(60);
       expect(recovered.status).toBe(200);
       expect((await recovered.json()).result.tools).toHaveLength(60);
@@ -756,12 +772,64 @@ describe("ChatGPT limits are not entitlements", () => {
     expect(textOf(result)).toBe("Your existing Local Falcon credit balance is insufficient for this action, so it was not run.");
   });
 
-  test("Google's quota code gets no new ChatGPT text", async () => {
+  test("Google's quota code says to wait, whatever Google's own message says", async () => {
+    const QUOTA = "Google is limiting requests for Business Profile data right now. Wait about a minute before trying again.";
     const client = await connect("chatgpt");
     responseStatus = 400;
-    responseBody = { code: 400, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message: "Quota exceeded." };
-    const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+    // Google's wording varies; "plan" and "401" are here to prove the code is read first.
+    for (const message of ["Quota exceeded.", "Quota exceeded for quota metric 'Requests' of your plan (401)."]) {
+      responseBody = { code: 400, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message, parameters: { place_id: "ChIJ-fixture" }, data: [] };
+      const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe(QUOTA);
+    }
+    expect(QUOTA).not.toMatch(/plan|pricing|upgrade|purchase/i);
+  });
+
+  test("a refused write on Google's quota is an error too", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 400;
+    responseBody = { code: 400, code_desc: "GBP_QUOTA_EXCEEDED", success: false, message: "Quota exceeded.", data: [] };
+    const result = await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { action: "create", placeId: "ChIJ-fixture", summary: "Open late" } });
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toBe("Local Falcon could not complete this request. Check the requested parameters and account access.");
+    expect(textOf(result)).toBe("Google is limiting requests for Business Profile data right now. Wait about a minute before trying again.");
+  });
+});
+
+// LF.api echoes the request back as `parameters`. Those are the caller's own words
+// (a search term, a feedback message), not the reason for the failure, so they
+// must not choose which sentence the user gets.
+describe("ChatGPT failure text ignores the echoed request parameters", () => {
+  const GENERIC = "Local Falcon could not complete this request. Check the requested parameters and account access.";
+  const ENTITLEMENT = "Your current Local Falcon account does not include the entitlement required for this action, so it was not run. For information about available Local Falcon plans and credit entitlements, see https://www.localfalcon.com/pricing.";
+  const search = (client: Client, term: string) =>
+    client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term, platform: "google" } });
+
+  for (const [word, term] of [["plan", "Floor Plan Studio"], ["upgrade", "Kitchen Upgrade Co"], ["per hour", "Bikes per hour rental"], ["404", "Area 404 Coffee"], ["not enough credits", "not enough credits cafe"]]) {
+    test(`"${word}" only inside parameters does not select a sentence`, async () => {
+      const client = await connect("chatgpt");
+      responseStatus = 400;
+      responseBody = { code: 400, code_desc: false, success: false, message: "The search could not be completed.", parameters: { term, platform: "google" }, data: [] };
+      const result = await search(client, term);
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe(GENERIC);
+    });
+  }
+
+  test("the same for an HTTP 200 reply with success:false", async () => {
+    const client = await connect("chatgpt");
+    responseBody = { code: 200, success: false, message: "The search could not be completed.", parameters: { term: "Floor Plan Studio" } };
+    const result = await search(client, "Floor Plan Studio");
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(GENERIC);
+  });
+
+  test("the reason in the message still decides, whatever the parameters say", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 403;
+    responseBody = { code: 403, success: false, message: "Your plan does not include this feature.", parameters: { term: "Coffee" } };
+    expect(textOf(await search(client, "Coffee"))).toBe(ENTITLEMENT);
+    responseBody = { code: 403, success: false, message: "You do not have enough credits.", parameters: { term: "Floor Plan Studio" }, required_credits: 2, available_credits: 1 };
+    expect(textOf(await search(client, "Floor Plan Studio"))).toBe("This action requires 2 existing Local Falcon credits. Your account currently has 1 available credits, so the action was not run.");
   });
 });

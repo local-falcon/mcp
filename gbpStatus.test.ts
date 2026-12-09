@@ -179,3 +179,51 @@ describe("a refused Business Profile write never looks done", () => {
     expect(textOf(result)).toBe(message);
   });
 });
+
+// LF.api sends LF.internal's reason as code_desc with HTTP 400. Only where its
+// message already tells the user what to do is it shown alone; the rest keep the
+// "Invalid request (400). (Server: ...)" wording.
+describe("other Business Profile refusal codes", () => {
+  // LF.api src/functions/gbp.php gbp_friendly_message(), for "requires reauthorization".
+  const RECONNECT = "The Google account linked to this business needs to be reconnected before its live Google profile can be read or edited: reconnect it under Account > Connected Accounts (https://app.localfalcon.com/account/connected-accounts). Ranking scans and reports for this business keep working without it.";
+  const refuse = (codeDesc: string, message: string) => {
+    responseStatus = 400;
+    responseBody = { code: 400, code_desc: codeDesc, success: false, message, parameters: { place_id: PLACE }, data: [] };
+  };
+
+  test("GBP_REAUTH_REQUIRED with LF.api's reconnect guidance: that guidance alone", async () => {
+    refuse("GBP_REAUTH_REQUIRED", RECONNECT);
+    const client = await connect();
+    const result: any = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: PLACE } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(RECONNECT);
+    expect(textOf(result)).not.toContain("Invalid request");
+    expect(requests).toHaveLength(1);
+  });
+
+  test("a refused write that needs a reconnect is still an error", async () => {
+    refuse("GBP_REAUTH_REQUIRED", RECONNECT);
+    const client = await connect();
+    const result: any = await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: CREATE_POST });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(RECONNECT);
+  });
+
+  // The same code also carries Google's own text when Google answers UNAUTHENTICATED.
+  const unchanged: Array<[string, string]> = [
+    ["GBP_REAUTH_REQUIRED", "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential."],
+    ["GBP_PERMISSION_DENIED", "The caller does not have permission"],
+    ["GBP_INVALID_REQUEST", "Post summaries are limited to 1500 characters."],
+    ["GBP_REQUEST_FAILED", "The request to Google could not be completed."],
+    ["GBP_NOT_FOUND", "Requested entity was not found."],
+  ];
+  for (const [codeDesc, message] of unchanged) {
+    test(`${codeDesc} with "${message.slice(0, 40)}": today's wording`, async () => {
+      refuse(codeDesc, message);
+      const client = await connect();
+      const result: any = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: PLACE } });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe(`Invalid request (400). (Server: ${message})`);
+    });
+  }
+});

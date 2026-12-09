@@ -358,6 +358,11 @@ export function isTimeoutError(error: unknown): boolean {
 //   1. GBP_QUOTA_EXCEEDED (any status): Google's quota, with how long to wait.
 //   2. GBP_NOT_LINKED: LF.api's message already says what is wrong and what fixes
 //      it, so it is passed through alone instead of inside "Invalid request (400)".
+//      The same for GBP_REAUTH_REQUIRED, but only when the message is LF.api's own
+//      reconnect guidance. The code also arrives with Google's raw UNAUTHENTICATED
+//      text, which keeps the old wording. The other Business Profile codes
+//      (GBP_PERMISSION_DENIED, GBP_INVALID_REQUEST, GBP_REQUEST_FAILED, GBP_NOT_FOUND)
+//      carry Google's text or a one-line validation message and are not changed.
 //   3. 403 whose message is about credits: "Not enough credits." + the message,
 //      instead of "Access denied", which reads as a permission problem.
 //   4. 429 whose message names a per-day or per-hour limit: "Limit reached." + the
@@ -370,6 +375,10 @@ export type LocalFalconApiError = Error & {
   codeDesc?: string;
   gbpLinkStatus?: string;
 };
+
+// LF.api's rewrite of "The connected Google account requires reauthorization."
+// (gbp_friendly_message in LF.api src/functions/gbp.php): says where to reconnect.
+const LF_RECONNECT_GUIDANCE = /needs to be reconnected/i;
 
 const nonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
@@ -408,6 +417,9 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
     ));
   }
   if (codeDesc === 'GBP_NOT_LINKED' && serverMessage) {
+    return withDetail(new Error(serverMessage));
+  }
+  if (codeDesc === 'GBP_REAUTH_REQUIRED' && serverMessage && LF_RECONNECT_GUIDANCE.test(serverMessage)) {
     return withDetail(new Error(serverMessage));
   }
   // "insufficient" alone also describes permissions and OAuth scopes, so the
@@ -1915,17 +1927,19 @@ export async function searchForLocalFalconBusinessLocation(
     form.append('term', term);
     form.append('platform', platform);
     if (proximity) form.append('proximity', proximity);
-    const response = await withRetry(async () => {
-      return await fetchWithTimeout(
-        `${API_BASE_V2}/locations/search`,
-        {
-          method: 'POST',
-          body: form,
-          headers: buildHeaders(apiKey, true),
-        },
-        DEFAULT_TIMEOUT_MS
-      );
-    });
+    // Sent once, deliberately NOT wrapped in withRetry: every submitted search
+    // costs 2 credits. A connection that drops after the request has left may
+    // already have been charged, so sending it again could charge the account
+    // up to three more times for one search. The failure is reported instead.
+    const response = await fetchWithTimeout(
+      `${API_BASE_V2}/locations/search`,
+      {
+        method: 'POST',
+        body: form,
+        headers: buildHeaders(apiKey, true),
+      },
+      DEFAULT_TIMEOUT_MS
+    );
 
     // Parse and return the response
     const data = await safeParseJson(response);
@@ -2951,6 +2965,15 @@ function explainGbpNotLinked(error: LocalFalconApiError): LocalFalconApiError {
   return error;
 }
 
+// Calls that add something new to the live Google profile. They are sent once and
+// never retried: if the connection drops after Google has the request, sending it
+// again would publish a second post, photo, link or service. Updates, deletes and
+// review replies land on the same result when repeated, and reads change nothing,
+// so those keep the shared retry.
+const GBP_SEND_ONCE = new Set(["create-post", "create-media", "create-link", "add-services"]);
+const GBP_RESULT_UNKNOWN =
+  "No reply came back after this was sent (the request timed out or the connection dropped), so the result is unknown. Check the profile before trying again, so the same item is not added twice.";
+
 /**
  * Shared transport for every /v2/gbp/* endpoint.
  *
@@ -2975,13 +2998,23 @@ async function gbpRequest(
       appendFormValue(form, key, value);
     }
 
-    const response = await withRetry(async () => {
-      return await fetchWithTimeout(
+    const send = () =>
+      fetchWithTimeout(
         `${API_BASE_V2}/gbp/${endpoint}/`,
         { method: "POST", body: form, headers: buildHeaders(apiKey, true) },
         timeoutMs
       );
-    });
+
+    let response;
+    if (GBP_SEND_ONCE.has(endpoint)) {
+      try {
+        response = await send();
+      } catch (cause) {
+        throw Object.assign(new Error(GBP_RESULT_UNKNOWN), { cause });
+      }
+    } else {
+      response = await withRetry(send);
+    }
 
     const data = await safeParseJson(response);
 
