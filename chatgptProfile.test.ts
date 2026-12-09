@@ -624,3 +624,75 @@ describe("inline Scan Report widget delivery", () => {
     expect(requests).toHaveLength(2);
   });
 });
+
+// LF.api refuses a Business Profile call on a place the connected Google account
+// doesn't cover with HTTP 400, code_desc GBP_NOT_LINKED and a gbp_link_status. On
+// this profile the raw body reaches neutralFailure before parseApiError runs.
+describe("ChatGPT Business Profile not-linked refusals", () => {
+  const NOT_CONNECTED = "This business isn't connected for live Google Business Profile access on this Local Falcon account, so its profile can't be read or edited here. Scans, reports and review analysis still work for it.";
+  const IMPORTING = "Local Falcon is still importing this account's Google Business Profiles. Try again in a minute.";
+  const RENEW = "Local Falcon's access to this account's Google Business Profiles needs to be renewed. Reconnect Local Falcon in this app and sign in with Google again.";
+  const INVALID_PLACE = "That isn't a valid Google Place ID. Use a Place ID from the account's saved locations.";
+  const rows: Array<[string | undefined, string]> = [
+    ["not_managed", NOT_CONNECTED],
+    ["no_google", NOT_CONNECTED],
+    [undefined, NOT_CONNECTED],
+    ["unknown", NOT_CONNECTED],
+    ["importing", IMPORTING],
+    ["reauth", RENEW],
+    ["no_permission", RENEW],
+    ["invalid_place_id", INVALID_PLACE],
+  ];
+  // Real LF.api wording would otherwise fall to the generic "could not complete"
+  // text; "plan" and "401" are here to prove this branch is tested first.
+  const serverMessage = "This business isn't one of the Google Business Profiles that this user's connected Google account manages. See your plan (401).";
+  const refuse = (status?: string) => {
+    responseStatus = 400;
+    responseBody = { code: 400, code_desc: "GBP_NOT_LINKED", success: false, ...(status ? { gbp_link_status: status } : {}), message: serverMessage, parameters: { place_id: "ChIJ-fixture" }, data: [] };
+  };
+
+  for (const [status, want] of rows) {
+    test(`${status ?? "no gbp_link_status"} returns its own neutral text as an error`, async () => {
+      const client = await connect("chatgpt");
+      refuse(status);
+      const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe(want);
+      expect(requests).toHaveLength(1);
+    });
+  }
+
+  test("none of the new texts mentions a plan, price, upgrade or purchase", () => {
+    for (const text of [NOT_CONNECTED, IMPORTING, RENEW, INVALID_PLACE]) {
+      expect(text).not.toMatch(/plan|pricing|upgrade|purchase/i);
+    }
+  });
+
+  test("a refused write is an error too: ungated, and gated after the token approval", async () => {
+    const client = await connect("chatgpt");
+    refuse("not_managed");
+    const created = await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { action: "create", placeId: "ChIJ-fixture", summary: "Open late" } });
+    expect(created.isError).toBe(true);
+    expect(textOf(created)).toBe(NOT_CONNECTED);
+    expect(requests).toHaveLength(1);
+
+    const args = { action: "delete", placeId: "ChIJ-fixture", postId: "post-1" };
+    const preview = payload(await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: args }));
+    expect(preview.confirmation_required).toBe(true);
+    expect(requests).toHaveLength(1);
+    const deleted = await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { ...args, confirmationToken: preview.confirmationToken } });
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toContain("/gbp/delete-post/");
+    expect(deleted.isError).toBe(true);
+    expect(textOf(deleted)).toBe(NOT_CONNECTED);
+  });
+
+  test("a code_desc other than GBP_NOT_LINKED is unaffected", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 400;
+    responseBody = { code: 400, code_desc: "INVALID_ARGUMENT", success: false, gbp_link_status: "not_managed", message: "Bad metric." };
+    const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Local Falcon could not complete this request. Check the requested parameters and account access.");
+  });
+});

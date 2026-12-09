@@ -2858,11 +2858,33 @@ function appendFormValue(form: FormData, key: string, value: unknown): void {
   form.append(key, String(value));
 }
 
+// Link statuses where nothing is broken and the user has nothing to repair: the
+// business simply isn't one the connected Google account covers (yet).
+const GBP_EXPECTED_LINK_STATUSES = new Set(["not_managed", "no_google", "importing"]);
+const GBP_NOT_LINKED_EXPECTED =
+  "This is expected, not a fault: only the live Google profile tools need a business the connected Google account manages. Scans, reports and review analysis work for any business.";
+
+/** Adds one sentence to a not-linked refusal so it isn't reported as an outage. Still an error. */
+function explainGbpNotLinked(error: LocalFalconApiError): LocalFalconApiError {
+  if (
+    error.codeDesc === "GBP_NOT_LINKED" &&
+    error.serverMessage &&
+    GBP_EXPECTED_LINK_STATUSES.has(error.gbpLinkStatus ?? "")
+  ) {
+    error.message = `${error.message} ${GBP_NOT_LINKED_EXPECTED}`;
+  }
+  return error;
+}
+
 /**
  * Shared transport for every /v2/gbp/* endpoint.
  *
  * Empty, null and undefined params are dropped rather than sent blank, matching
  * the `if (value)` convention used by the rest of this module.
+ *
+ * Every refusal THROWS, whatever the reason. All 21 Business Profile tools return
+ * what this returns, and the six write tools reach it only after the approval gate
+ * has passed, so a non-error return here would make a refused edit look done.
  */
 async function gbpRequest(
   apiKey: string,
@@ -2889,7 +2911,7 @@ async function gbpRequest(
     const data = await safeParseJson(response);
 
     if (!response.ok) {
-      throw parseApiError(response.status, data);
+      throw explainGbpNotLinked(parseApiError(response.status, data));
     }
 
     return data;

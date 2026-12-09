@@ -60,8 +60,36 @@ function creditAmounts(value: any): { required: number; available: number } | un
   }
 }
 
+const GBP_NOT_CONNECTED = "This business isn't connected for live Google Business Profile access on this Local Falcon account, so its profile can't be read or edited here. Scans, reports and review analysis still work for it.";
+const GBP_IMPORTING = "Local Falcon is still importing this account's Google Business Profiles. Try again in a minute.";
+const GBP_RENEW_ACCESS = "Local Falcon's access to this account's Google Business Profiles needs to be renewed. Reconnect Local Falcon in this app and sign in with Google again.";
+const GBP_INVALID_PLACE_ID = "That isn't a valid Google Place ID. Use a Place ID from the account's saved locations.";
+
+/**
+ * LF.api's refusal of a Business Profile call on a place the connected Google
+ * account doesn't cover: `code_desc: "GBP_NOT_LINKED"` plus `gbp_link_status`.
+ * Read from the raw response body, because on this profile the failure is
+ * raised from the parsed body before the API client builds its own error.
+ */
+function gbpNotLinkedText(value: unknown): string | undefined {
+  if (!value || typeof value !== "object" || value instanceof Error) return undefined;
+  const body = value as { code_desc?: unknown; gbp_link_status?: unknown };
+  if (body.code_desc !== "GBP_NOT_LINKED") return undefined;
+  switch (body.gbp_link_status) {
+    case "importing": return GBP_IMPORTING;
+    case "reauth":
+    case "no_permission": return GBP_RENEW_ACCESS;
+    case "invalid_place_id": return GBP_INVALID_PLACE_ID;
+    // not_managed, no_google, unknown, or no status at all.
+    default: return GBP_NOT_CONNECTED;
+  }
+}
+
 export function neutralFailure(value: unknown): CallToolResult {
   if (value instanceof ChatGptApiFailure) return value.result;
+  // First, so wording inside LF.api's message cannot route it to another branch.
+  const notLinked = gbpNotLinkedText(value);
+  if (notLinked) return textError(notLinked);
   const detail = failureText(value);
   if (/insufficient.{0,40}credits?|not (?:have )?enough credits?|credits?.{0,40}insufficient|INSUFFICIENT_CREDITS/i.test(detail)) {
     const amounts = creditAmounts(value);
