@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -201,4 +202,22 @@ describe("the approved tool wording", () => {
     expect(chatgpt.tool("searchForLocalFalconBusinessLocation").description).toBe(SEARCH_MAPS);
     expect(chatgpt.tool("searchForLocalFalconBusinessLocation").annotations.title).toBe("Search Google or Apple Maps for a Business");
   });
+});
+
+test("the desktop manifest and the README describe the location tools the way the server does", () => {
+  const manifest = JSON.parse(readFileSync("manifest.json", "utf8"));
+  const summary = (name: string) => manifest.tools.find((tool: { name: string }) => tool.name === name).description as string;
+  expect(summary("listAllLocalFalconLocations")).toContain("saved in this Local Falcon account");
+  expect(summary("getLocalFalconGoogleBusinessLocations")).toContain("not yet saved in this account");
+  expect(summary("searchForLocalFalconBusinessLocation")).toContain("not yet saved in this account");
+  expect(summary("searchForLocalFalconBusinessLocation")).toContain("Costs exactly 2 existing Local Falcon credits per successful search.");
+  expect(summary("listLocalFalconGbpReviews")).toContain("up to 50 per page per location");
+
+  const readme = readFileSync("README.md", "utf8");
+  for (const old of [
+    "Lists all business locations saved in your account.",
+    "Searches Google for business listings to find Place IDs.",
+    "Searches for business locations on Google or Apple platforms.",
+  ]) expect(readme).not.toContain(old);
+  expect(readme).toContain("not saved in your account yet");
 });

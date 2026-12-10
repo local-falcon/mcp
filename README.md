@@ -228,10 +228,10 @@ All tools explicitly declare the three MCP annotation hints. Hints describe beha
 * **getLocalFalconCompetitorReport**: Retrieves a specific competitor report (e.g., `https://www.localfalcon.com/reports/competitor/view/XXXXX`).
 
 ### Location Management
-* **listAllLocalFalconLocations**: Lists all business locations saved in your account.
+* **listAllLocalFalconLocations**: Lists the business locations saved in your account, with their Place IDs. The first place to look for a business; uses no credits.
 * **listLocalFalconLocationGroups**: Lists saved location groups in the account.
-* **getLocalFalconGoogleBusinessLocations**: Searches Google for business listings to find Place IDs.
-* **searchForLocalFalconBusinessLocation**: Searches for business locations on Google or Apple platforms. Costs 2 existing Local Falcon credits per successful search.
+* **getLocalFalconGoogleBusinessLocations**: Searches Google's public business listings for a business that is not saved in your account yet. It does not list your own locations.
+* **searchForLocalFalconBusinessLocation**: Searches Google Maps or Apple Maps for a business that is not saved in your account yet. Costs 2 existing Local Falcon credits per successful search.
 * **saveLocalFalconBusinessLocationToAccount**: Saves a business location to your account.
 
 ### On-Demand Tools
@@ -270,7 +270,7 @@ Act on the **live** Google Business Profile behind a location, not on Local Falc
 * **listLocalFalconGbpPosts**: Lists profile posts (updates, events, offers, alerts).
 * **listLocalFalconGbpMedia**: Lists owner-uploaded photos and videos, filterable by category.
 * **listLocalFalconGbpCustomerMedia**: Lists customer-uploaded photos and videos.
-* **listLocalFalconGbpReviews**: Lists Google reviews and owner replies. Filter by rating or unanswered.
+* **listLocalFalconGbpReviews**: Lists Google reviews and owner replies, up to 50 per page per location, with a token for the next page. Filter by rating or unanswered.
 * **listLocalFalconGbpActionLinks**: Lists action links (booking, ordering, appointments).
 * **getLocalFalconGbpAvailableActionTypes**: Lists action link types the profile supports.
 * **searchLocalFalconGbpCategories**: Searches Google's category taxonomy for `gcid:` identifiers.
