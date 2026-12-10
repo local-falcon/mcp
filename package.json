@@ -34,6 +34,7 @@
   "scripts": {
     "test": "bun test",
     "build:ui": "NODE_OPTIONS=--max-old-space-size=12288 UI_ENTRY=geogrid-heatmap vite build --config vite.ui.config.ts",
+    "build:chatgpt": "node scripts/build-chatgpt-plugin.mjs",
     "start": "bun run index.ts",
     "start:sse": "bun run index.ts sse",
     "start:stdio": "bun run index.ts stdio",

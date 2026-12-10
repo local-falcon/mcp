@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { stageChatgptPackage, stripOutsideChatgpt } from "./scripts/build-chatgpt-plugin.mjs";
 
 function filesBelow(path: string): string[] {
   return readdirSync(path, { withFileTypes: true }).flatMap(entry =>
@@ -37,6 +38,10 @@ function expectScopedEntryPoint(content: string) {
 }
 const skillFiles = () => bundles.flatMap(filesBelow).filter(file => /\.(?:md|json)$/.test(file));
 const read = (file: string) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+/** The skill text entries of the package ChatGPT receives, as [entry name, text]. */
+const builtSkillTexts = (): [string, string][] => [...(stageChatgptPackage() as Map<string, Buffer>)]
+  .filter(([name]) => name.startsWith("skills/") && /\.(?:md|json|svg)$/.test(name))
+  .map(([name, bytes]) => [name, bytes.toString("utf8")]);
 describe("ChatGPT skill upload bundles", () => {
   for (const bundle of bundles) {
     test(`${bundle}: every bundled file is free of commerce CTAs and unavailable tools`, () => {
@@ -103,6 +108,39 @@ describe("ChatGPT skill upload bundles", () => {
     }
     for (const file of bundles.flatMap(filesBelow).filter(file => !file.endsWith("SKILL.md"))) {
       expect(readFileSync(file, "utf8"), file).not.toContain("outside-chatgpt:");
+    }
+  });
+  test("outside the block, no skill file carries the wording meant for other clients", () => {
+    for (const file of skillFiles()) {
+      expect(stripOutsideChatgpt(read(file)), file).not.toMatch(OUTSIDE_CHATGPT_WORDING);
+    }
+  });
+  test("the built ChatGPT copy has no outside-ChatGPT wording", () => {
+    const built = builtSkillTexts();
+    expect(built.map(([name]) => name)).toContain("skills/local-falcon-mcp/SKILL.md");
+    expect(built.map(([name]) => name)).toContain("skills/local-falcon/SKILL.md");
+    for (const [name, content] of built) {
+      expect(content, name).not.toContain("outside-chatgpt");
+      expect(content, name).not.toMatch(OUTSIDE_CHATGPT_WORDING);
+      expect(content, name).not.toMatch(/on other clients/i);
+    }
+  });
+  test("the built ChatGPT copy passes the same commerce and tool checks as the repo copy", () => {
+    const built = builtSkillTexts();
+    expect(built.length).toBe(bundles.flatMap(filesBelow).length);
+    for (const [name, content] of built) expectFreeOfCommerceAndUnavailableTools(content, name);
+    for (const skill of ["local-falcon-mcp", "local-falcon"]) {
+      expectScopedEntryPoint(built.find(([name]) => name === `skills/${skill}/SKILL.md`)![1]);
+    }
+  });
+  test("the built ChatGPT copy differs from the repo copy only by the marked block", () => {
+    const built = new Map(builtSkillTexts());
+    for (const bundle of bundles) {
+      for (const file of filesBelow(bundle).filter(file => /\.(?:md|json|svg)$/.test(file))) {
+        const name = "skills/" + file.replace(/\\/g, "/").slice(SKILLS.length + 1);
+        const expected = read(file).split("\n").filter(line => line !== BLOCK_START && line !== BLOCK_END && !OUTSIDE_CHATGPT_BULLETS.includes(line)).join("\n");
+        expect(built.get(name), name).toBe(expected);
+      }
     }
   });
   test("no skill file uses wording that is only true for ChatGPT, or the old metric name", () => {
