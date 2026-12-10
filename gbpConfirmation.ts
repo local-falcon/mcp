@@ -41,7 +41,7 @@ import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/
 //   3. Preview → identical call (same step, without the token). A client whose
 //      stored copy of the tool inputs predates confirmationToken cannot send
 //      the field at all: its own tooling refuses it before the call leaves
-//      (Meta AI's Muse, observed 2026-12-10). For the request sources named in
+//      (observed 2026-12-10). For the request sources named in
 //      GBP_REPEAT_CONFIRM_SOURCES (default: muse) the preview carries no token
 //      and the identical call, sent again between REPEAT_MIN_GAP_MS and the
 //      token TTL later, is the approval. It is bound to the same account and

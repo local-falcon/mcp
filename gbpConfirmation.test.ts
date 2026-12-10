@@ -1021,14 +1021,14 @@ describe("clients that cannot send the token confirm by repeating the call", () 
     }
   });
 
-  test("a session that identifies as Meta AI's Muse confirms by repeating, end to end", async () => {
+  test("a session whose request source is on the list confirms by repeating, end to end", async () => {
     const client = await connect("normal", undefined, "test-only", "muse");
     const first: any = await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: DELETE_POST });
     expect(payload(first)).toMatchObject({ confirmation_required: true, changed: false, confirm_by: "repeat_call" });
     expect(first.isError).toBeUndefined();
     expect(requests).toHaveLength(0);
     await new Promise((resolve) => setTimeout(resolve, REPEAT_MIN_GAP_MS + 100));
-    // Meta AI opens a new session for every call.
+    // Such a client opens a new session for every call.
     const second: any = await (await connect("normal", undefined, "test-only", "muse")).callTool({ name: "manageLocalFalconGbpPosts", arguments: DELETE_POST });
     expect(payload(second)).toEqual({ success: true });
     expect(requests).toHaveLength(1);
@@ -1052,7 +1052,7 @@ describe("clients that cannot send the token confirm by repeating the call", () 
     }, 10_000);
   }
 
-  test("the setting GBP_REPEAT_CONFIRM_SOURCES=off returns Muse to the token path", async () => {
+  test("the setting GBP_REPEAT_CONFIRM_SOURCES=off returns a listed source to the token path", async () => {
     process.env.GBP_REPEAT_CONFIRM_SOURCES = "off";
     const client = await connect("normal", undefined, "test-only", "muse");
     const preview = payload(await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: DELETE_POST }));
