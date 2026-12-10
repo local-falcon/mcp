@@ -228,10 +228,10 @@ All tools explicitly declare the three MCP annotation hints. Hints describe beha
 * **getLocalFalconCompetitorReport**: Retrieves a specific competitor report (e.g., `https://www.localfalcon.com/reports/competitor/view/XXXXX`).
 
 ### Location Management
-* **listAllLocalFalconLocations**: Lists all business locations saved in your account.
+* **listAllLocalFalconLocations**: Lists the business locations saved in your account, with their Place IDs. The first place to look for a business; uses no credits.
 * **listLocalFalconLocationGroups**: Lists saved location groups in the account.
-* **getLocalFalconGoogleBusinessLocations**: Searches Google for business listings to find Place IDs.
-* **searchForLocalFalconBusinessLocation**: Searches for business locations on Google or Apple platforms. Costs 2 existing Local Falcon credits per successful search.
+* **getLocalFalconGoogleBusinessLocations**: Searches Google's public business listings for a business that is not saved in your account yet. It does not list your own locations.
+* **searchForLocalFalconBusinessLocation**: Searches Google Maps or Apple Maps for a business that is not saved in your account yet. Costs 2 existing Local Falcon credits per successful search.
 * **saveLocalFalconBusinessLocationToAccount**: Saves a business location to your account.
 
 ### On-Demand Tools
@@ -270,7 +270,7 @@ Act on the **live** Google Business Profile behind a location, not on Local Falc
 * **listLocalFalconGbpPosts**: Lists profile posts (updates, events, offers, alerts).
 * **listLocalFalconGbpMedia**: Lists owner-uploaded photos and videos, filterable by category.
 * **listLocalFalconGbpCustomerMedia**: Lists customer-uploaded photos and videos.
-* **listLocalFalconGbpReviews**: Lists Google reviews and owner replies. Filter by rating or unanswered.
+* **listLocalFalconGbpReviews**: Lists Google reviews and owner replies, up to 50 per page per location, with a token for the next page. Filter by rating or unanswered.
 * **listLocalFalconGbpActionLinks**: Lists action links (booking, ordering, appointments).
 * **getLocalFalconGbpAvailableActionTypes**: Lists action link types the profile supports.
 * **searchLocalFalconGbpCategories**: Searches Google's category taxonomy for `gcid:` identifiers.
@@ -284,16 +284,20 @@ Act on the **live** Google Business Profile behind a location, not on Local Falc
 
 #### Destructive GBP actions require the user's approval
 
-Deleting a post, media item, review reply or action link, wholesale-replacing services, setting attributes, and marking a profile `CLOSED_PERMANENTLY` are gated by the server before anything is sent to Google. In clients that support MCP elicitation, the server shows the user an approval dialog and proceeds only on an explicit accept. If the dialog is not answered in time (10 seconds on the hosted server and 45 seconds over STDIO by default), or cannot be delivered, the tool falls back to the token flow described next, and an unanswered dialog is never treated as approval. In other clients the tool first returns a `confirmation_required` preview describing the exact operation, with a single-use `confirmationToken` that expires after 10 minutes; the AI must show that preview to the user and call the tool again with identical arguments plus the token only after the user approves. A token issued for different arguments, already used, or expired is refused. The API's own literal confirmation tokens are still supplied by the server once approval is obtained.
+Deleting a post, media item, review reply or action link, wholesale-replacing services, setting attributes, marking a profile `CLOSED_PERMANENTLY`, and clearing or wholesale-replacing a field through `updateLocalFalconGbpProfile` (`clear` or `replace` on details or hours) are gated by the server before anything is sent to Google. In clients that support MCP elicitation, the server shows the user an approval dialog and proceeds only on an explicit accept. If the dialog is not answered in time (10 seconds on the hosted server and 45 seconds over STDIO by default), or cannot be delivered, the tool falls back to the token flow described next, and an unanswered dialog is never treated as approval. In other clients the tool first returns a `confirmation_required` preview describing the exact operation, with a single-use `confirmationToken` that expires after 10 minutes; the AI must show that preview to the user and call the tool again with identical arguments plus the token only after the user approves. A token issued for different arguments, already used, or expired is refused. The API's own literal confirmation tokens are still supplied by the server once approval is obtained.
 
 ## Skills
 
-This repo includes two AI skills under `plugins/local-falcon/skills/`:
+This repo holds one copy of two AI skills, under `plugins/local-falcon/skills/`:
 
 | Skill | Path | Description |
 |---|---|---|
-| **Local Falcon MCP** | `plugins/local-falcon/skills/local-falcon-mcp/` | MCP tool usage guidance |
-| **Local Visibility** | `plugins/local-falcon/skills/local-falcon/` | General AI visibility & local SEO strategy — platform analysis, metrics interpretation, prompt templates |
+| **Local Falcon MCP** (`local-falcon-mcp`) | `plugins/local-falcon/skills/local-falcon-mcp/` | MCP tool usage guidance |
+| **Local Visibility** (`local-falcon`) | `plugins/local-falcon/skills/local-falcon/` | General AI visibility & local SEO strategy — platform analysis, metrics interpretation, prompt templates |
+
+## Claude plugin
+
+`plugins/local-falcon/` is a Claude plugin: the two skills above, plus the address of the hosted server (`https://mcp.localfalcon.com`), which you sign in to with your Local Falcon account. It has no hooks, no scripts and no local server. See [`plugins/local-falcon/README.md`](plugins/local-falcon/README.md).
 
 ---
 

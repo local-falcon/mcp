@@ -1,6 +1,7 @@
 {
   "name": "@local-falcon/mcp",
-  "version": "1.4.23",
+  "mcpName": "com.localfalcon/mcp",
+  "version": "1.4.24",
   "description": "An MCP server for the Local Falcon API.",
   "main": "dist/index.js",
   "repository": {

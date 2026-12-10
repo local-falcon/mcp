@@ -5,7 +5,7 @@
 This is the **Local Falcon MCP Server** (`@local-falcon/mcp`), a Model Context Protocol server that wraps the [Local Falcon API](https://docs.localfalcon.com). It enables AI agents to run geo-grid rank tracking scans, retrieve reports, manage campaigns, monitor Google Business Profiles, and analyze competitive positioning across AI search platforms, Google Maps, and Apple Maps.
 
 **Package:** [`@local-falcon/mcp`](https://www.npmjs.com/package/@local-falcon/mcp) (npm)
-**Version:** 1.4.23
+**Version:** 1.4.24
 **License:** MIT
 **Runtime:** Node.js 20+
 **Language:** TypeScript (strict mode)
@@ -15,9 +15,13 @@ This is the **Local Falcon MCP Server** (`@local-falcon/mcp`), a Model Context P
 ```
 index.ts          → Entry point. Transport selection (STDIO, SSE, HTTP), session management, OAuth 2.1
 server.ts         → MCP tool registrations. Exports getServer() with session-selected tool registration
+serverInfo.ts     → What initialize returns besides the tools: title, one-line description, website, icon, instructions
 localfalcon.ts    → API client layer. All fetch functions, rate limiting, retry logic, timeout handling
 gbpConfirmation.ts → Human approval gate for the eight destructive GBP writes (elicitation, else preview → single-use token)
+gbpResults.ts     → Response data for two GBP tools: which review replies posted, and when more review pages exist
 oauth/            → OAuth 2.1 authorization server (routes, provider, config, state/client stores)
+plugins/local-falcon/ → The Claude plugin: manifest, server address and the only copy of the skills
+chatgpt/          → The ChatGPT package's manifest and server file; scripts/build-chatgpt-plugin.mjs builds the package
 ```
 
 ### Key Design Patterns
@@ -196,7 +200,45 @@ durable guard, since `/oauth/revoke` also revokes the key upstream.
 reached only for `sse`/`http`/`HTTPAndSSE`. The `stdio` path builds only a
 `StdioServerTransport`, so local npm/MCPB installs never execute any of this.
 
+## Server Instructions and Details
+
+What a client receives from `initialize`, before it lists a tool. All of it is in `serverInfo.ts`,
+and both profiles receive the same values.
+
+| Field | Value |
+|---|---|
+| `serverInfo.name` | `Local Falcon MCP Server`. Unchanged: analytics and clients may key on it |
+| `serverInfo.title` | `Local Falcon` |
+| `serverInfo.description` | One line: `AI visibility, local search intelligence, and Google Business Profile management platform` |
+| `serverInfo.websiteUrl` | `https://www.localfalcon.com` |
+| `serverInfo.icons` | One 64 x 64 PNG, inline as a `data:` URI. The same bytes as `assets/icons/server-icon-64.png` |
+| `instructions` | About 2,400 characters: what Local Falcon is for, what it can do, and the rules that prevent mistakes |
+
+**`description` is one line; guidance goes in `instructions`.** Until 1.4.24 the server sent a
+17,000-character guide as the `description` and nothing as `instructions`. AI apps read
+`instructions`, and Claude drops the server details, icon and title included, when they are over
+its size limit. `serverInfo.test.ts` holds `JSON.stringify(serverInfo)` under 16,000 characters on
+both profiles and the icon at 6,144 bytes or less. The icon is a PNG because Claude discards an
+inline SVG icon.
+
+**The instructions are approved text, pinned by hash.** Every conversation that has the server
+connected carries them, so they stay short: reference material belongs in the tool descriptions
+and the skills. One text serves every client, the ChatGPT profile included, so the test also
+checks that it carries no purchase, pricing, plan or recharge wording, names no AI platform, and
+names only tools the ChatGPT profile has. A change to the text needs approval first, then the new
+hash in the test. The text is an array of lines in the source, so it is the same whatever line
+endings the checkout uses.
+
+**The same icon elsewhere.** `GET /favicon.ico` serves the PNG decoded from the constant
+(`image/png`, cached for a day), so no file path is resolved at run time. `logo_uri` in the
+`POST /register` response is `REGISTRATION_LOGO_URI`, a file on the public Local Falcon site.
+
 ## Tool Inventory
+
+Tool names, titles, descriptions and input schemas are what AI apps read, and the live ChatGPT
+plugin was reviewed with them, so none changes without approval. `toolWording.test.ts` pins the
+wording approved for 1.4.24 and the full list of tool names on both profiles. Titles are in
+`annotations.title`; only `getLocalFalconReport` has a top-level `title`.
 
 ### Account Retrieval and Business Lookup
 
@@ -218,9 +260,9 @@ reached only for `sse`/`http`/`HTTPAndSSE`. The `stdio` path builds only a
 | `getLocalFalconGuardReport` | Get a specific guard report by placeId, optional date range |
 | `listLocalFalconReviewsAnalysisReports` | List reviews analysis reports. Filter by placeId, frequency, reviewsKey |
 | `getLocalFalconReviewsAnalysisReport` | Get a specific reviews analysis report by report_key |
-| `listAllLocalFalconLocations` | List saved locations in the account. Filter by query, gbpLinked; paginate with limit/nextToken |
+| `listAllLocalFalconLocations` | List saved locations in the account, with their Place IDs. The first place to look for a business: instant, no credits. Filter by query, gbpLinked; paginate with limit/nextToken |
 | `listLocalFalconLocationGroups` | List saved account location groups |
-| `getLocalFalconGoogleBusinessLocations` | Normal profile only: public business search with separate metered billing |
+| `getLocalFalconGoogleBusinessLocations` | Normal profile only: public Google search for a business that is not saved yet, with separate metered billing. It does not list the account's own locations. Title: `Find a Business on Google (Not Saved Yet)` |
 | `listLocalFalconAutoScans` | List individually scheduled auto-scans. Filter by placeId, keyword, gridSize, frequency, status, platform |
 | `viewLocalFalconAccountInformation` | Get account info (user, credits, subscription). Optional returnField filter |
 
@@ -239,7 +281,7 @@ reached only for `sse`/`http`/`HTTPAndSSE`. The `stdio` path builds only a
 | `pauseFalconGuardProtection` | Pause Guard monitoring for location(s) |
 | `resumeFalconGuardProtection` | Resume Guard monitoring for location(s) |
 | `removeFalconGuardProtection` | Remove location(s) from Guard entirely |
-| `searchForLocalFalconBusinessLocation` | Search Google or Apple Maps; costs 2 existing credits per successful search |
+| `searchForLocalFalconBusinessLocation` | Search Google or Apple Maps for a business that is not saved yet (saved ones are left out of the results); costs 2 existing credits per successful search. Title: `Search Google or Apple Maps for a Business` |
 | `saveLocalFalconBusinessLocationToAccount` | Save a business to the Local Falcon account |
 | `getLocalFalconGrid` | Generate grid coordinates for manual single-point checks |
 | `getLocalFalconRankingAtCoordinate` | Normal profile only: single-coordinate ranking with separate metered billing |
@@ -289,6 +331,12 @@ Writes (6) — action-driven, all `{ destructiveHint: true }` because each group
 (`attributes[0][name]`, `call_to_action[action_type]`, `names[0]`). `appendFormValue()`
 in `localfalcon.ts` flattens objects and arrays into that shape, so tool schemas accept
 ordinary objects/arrays and callers never build bracket keys by hand.
+
+**Event and offer posts.** On `manageLocalFalconGbpPosts`, `event` and `offer` are free-form
+objects (`z.record(z.any())`), so any shape is accepted and passed on. Their descriptions name
+what the backend needs: an event has `title`, `start_date` and `end_date` (YYYY-MM-DD) and
+optionally `start_time` and `end_time` (HH:MM); an `OFFER` post needs both `event` and `offer`,
+the offer with at least one of `coupon_code`, `redeem_online_url`, `terms_conditions`.
 
 **Confirmation tokens and human approval.** The API requires literal tokens on destructive
 calls (`DELETE_POST`, `DELETE_MEDIA`, `DELETE_LINK`, `DELETE_REPLY`, `REPLACE_SERVICES`,
@@ -392,10 +440,10 @@ All enum values are validated via Zod schemas in `server.ts`.
 ### Platform
 
 **`runLocalFalconScan`:**
-`google`, `apple`, `gaio`, `chatgpt`, `gemini`, `grok`, `aimode`
+`google`, `apple`, `gaio`, `chatgpt`, `gemini`, `aimode`
 
 **Filter/list tools (`listLocalFalconScanReports`, `listLocalFalconTrendReports`, `listLocalFalconAutoScans`):**
-`google`, `apple`, `gaio`, `chatgpt`, `gemini`, `grok`
+`google`, `apple`, `gaio`, `chatgpt`, `gemini`, `grok`, `aimode`. `grok` is a filter value only: the scan tool does not offer it.
 
 **`searchForLocalFalconBusinessLocation`:**
 `google`, `apple`
@@ -643,7 +691,10 @@ which releases the waiting requests at the same moment.
 | npm auto-publish | GitHub Action (`.github/workflows/npm-publish.yml`) triggers on GitHub release creation |
 | MCPB packaging | `manifest.json` (v0.3 spec) + `.mcpbignore` + `mcpb pack . local-falcon-mcp.mcpb` |
 | OAuth 2.1 | Working end-to-end for remote transports (SSE, HTTP). RFC 8414 / RFC 9728 / RFC 7591 |
-| SKILL.md | AI client integration skill definition in `skills/` with 3 reference files |
+| Skills | Two skills under `plugins/local-falcon/skills/`: `local-falcon-mcp` (tool usage) and `local-falcon` (strategy). The only copy in the repo |
+| Claude plugin | `plugins/local-falcon/`: manifest (`.claude-plugin/plugin.json`), server address (`.mcp.json`), skills, README, LICENSE, icon. `pluginLayout.test.ts` checks the layout |
+| ChatGPT package | `npm run build:chatgpt` writes a ZIP to `out/chatgpt-plugin/`. It has its own version. See "ChatGPT Package" below |
+| MCP Registry name | `mcpName` in `package.json`: `com.localfalcon/mcp` |
 
 ### Releasing
 
@@ -651,8 +702,8 @@ A release publishes the npm package and the desktop bundle. It does not deploy t
 
 1. Bump the version in all four version files: `package.json` and `package-lock.json`
    (`npm version <x.y.z> --no-git-tag-version` updates both), `manifest.json` and
-   `.claude-plugin/plugin.json`. Update the **Version** line at the top of this file too; the
-   check does not read it.
+   `plugins/local-falcon/.claude-plugin/plugin.json`. Update the **Version** line at the top of
+   this file too; the check does not read it.
 2. Run `node scripts/check-versions.mjs`. It exits 1 and names any file that disagrees. CI
    (`.github/workflows/ci.yml`) runs the same check on every pull request.
 3. Merge to `main`.
@@ -661,10 +712,68 @@ A release publishes the npm package and the desktop bundle. It does not deploy t
    `check-versions.mjs --tag <tag>` first, and both the npm publish and the bundle jobs wait for
    it, so a tag that does not match fails before anything is published.
 
+The ChatGPT package is not part of a release. Its version is in `chatgpt/plugin.json`, the check
+does not read it, and it changes only when a new package is built for upload.
+
+`mcpName` in `package.json` is the server's name in the MCP Registry. The registry reads it from
+the published npm package and it must equal the name in the registry entry, so do not change it
+once a version carrying it has been published.
+
 An npm version cannot be replaced once published. If a release goes wrong part-way, do not move
 or re-create the tag: fix forward with the next version. Do not rename
 `.github/workflows/npm-publish.yml` or its `publish` job, and keep its `id-token: write`
 permission: npm Trusted Publishing is bound to them.
+
+### ChatGPT Package
+
+`scripts/build-chatgpt-plugin.mjs` (`npm run build:chatgpt`) builds the ChatGPT plugin package
+from the same skill files the Claude plugin ships. It only writes a ZIP; uploading it is a
+separate, manual step.
+
+| In the package | From |
+|---|---|
+| `.codex-plugin/plugin.json` | `chatgpt/plugin.json`: the listing (name, version, description, keywords, capabilities, prompts) |
+| `.mcp.json` | `chatgpt/mcp.json`, byte for byte |
+| `skills/local-falcon/**`, `skills/local-falcon-mcp/**` | `plugins/local-falcon/skills/**`, with the marked block removed |
+
+Nothing else goes in: no `.claude-plugin`, README, LICENSE or `assets`. Text files are written
+with LF line endings, so a Windows build equals a Linux build. The output is
+`out/chatgpt-plugin/<package name>-<version>.zip` plus `entries.txt`; `out/` is git-ignored and is
+not in npm's `files`.
+
+**The marked block.** Each `SKILL.md` holds one block between `<!-- outside-chatgpt:start -->`
+and `<!-- outside-chatgpt:end -->`, with the wording that is right only for other clients (adding
+credits, changing plans, automatic recharge). `stripOutsideChatgpt()` removes it, markers
+included, when the package is staged. No other skill file may hold a block, and an unpaired or
+nested marker fails the build. Everything outside the block must read correctly on its own,
+because that is all ChatGPT gets. `skillsCompliance.test.ts` checks the repo copy and the built
+copy.
+
+**The server address must not change.** `chatgpt/mcp.json` names
+`https://mcp.localfalcon.com/mcp`, and the script refuses a file that differs by a byte. OpenAI
+does not support changing a published plugin's server address, and the widget's web address is
+derived from that string. The Claude plugin's `.mcp.json` names the root address,
+`https://mcp.localfalcon.com`, to match the connector listing; the two files are separate on
+purpose.
+
+**What the script refuses** (`validateChatgptPackage()`: one message per problem, and nothing is
+written):
+
+- a missing or changed server file, or a manifest that does not point at it
+- a package name other than the published one
+- a version already uploaded (`USED_VERSIONS`; add each one after its upload) or not `x.y.z`
+- an icon path that names no file in the package or is not square
+- listing texts over their limits (description, display name, keywords, capabilities, prompts)
+- an entry name with a backslash or a leading `/`, or a top-level name other than `.codex-plugin`,
+  `.mcp.json` and `skills`
+- anything from `.claude-plugin`, an `.app.json`, or an OS file such as `Thumbs.db` or `.DS_Store`
+- a marker, or wording meant only for other clients, left in a skill file
+- a skill folder whose name differs from the `name` its `SKILL.md` declares
+- a carriage return or another stray control character in a text file
+
+**Review material stays out of the repo.** Test cases, the demo link and release notes are merged
+into the manifest only when the script is given `--review-file <path>`, from a file kept outside
+the repo. A review file holding `test_credentials` or `reviewer_instructions` is refused.
 
 ### MCPB Build
 ```bash
@@ -691,6 +800,7 @@ cp .env.example .env.local
 ```bash
 npx tsc --noEmit         # Type check only (strict mode, zero warnings expected)
 npm run build             # Build to dist/ (uses --noCheck for speed)
+npm run build:chatgpt     # Build the ChatGPT package ZIP to out/chatgpt-plugin/ (see "ChatGPT Package")
 ```
 
 ### Run
@@ -738,7 +848,9 @@ npm run docker:run
 | `index.ts` | Entry point — transport selection, session management, Express app, OAuth routes |
 | `server.ts` | MCP server factory — `getServer()` with session-selected tool registrations |
 | `localfalcon.ts` | API client — fetch functions, rate limiter, retry logic, types |
+| `serverInfo.ts` | Server title, one-line description, website, icon and instructions sent at `initialize`; the registration logo address |
 | `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token |
+| `gbpResults.ts` | Response data for GBP tools: an error naming which review replies posted, and the note that more review pages exist |
 | `feedbackScreenshots.ts` | Validates feedback screenshots (ChatGPT uploads, STDIO paths, base64) into data URIs; public-address-only downloads |
 | `eventStore.ts` | Bounded resumability buffer — replaces the SDK's unbounded example store |
 | `memoryLimit.ts` | Resolves the instance's memory limit (`MEMORY_LIMIT_MB`, else the runtime's figure) and builds the memory-pressure warning |
@@ -750,10 +862,12 @@ npm run docker:run
 | `tsconfig.json` | TypeScript compiler configuration |
 | `.env.example` | Environment variable template |
 | `Dockerfile` | Container build configuration |
-| `skills/` | AI skills — MCP tool usage skill and local visibility strategy skill |
-| `.claude-plugin/` | Claude Code plugin manifest (`plugin.json`) |
-| `.mcp.json` | Remote MCP server configuration for Claude Code plugin |
-| `.github/workflows/` | npm auto-publish on GitHub release |
+| `plugins/local-falcon/` | The Claude plugin. `.claude-plugin/plugin.json` (manifest), `.mcp.json` (the remote server address), `skills/` (`local-falcon-mcp` and `local-falcon`, the only copy of the skills), `README.md`, `LICENSE`, `assets/icon.png` |
+| `chatgpt/` | The ChatGPT package's public manifest (`plugin.json`, with its own version) and server file (`mcp.json`) |
+| `scripts/build-chatgpt-plugin.mjs` | Builds the ChatGPT package ZIP from `chatgpt/` and the plugin's skills (`npm run build:chatgpt`) |
+| `scripts/check-versions.mjs` | Checks that every version file agrees, and optionally a release tag |
+| `assets/icons/` | Icons for the desktop bundle, and `server-icon-64.png`, the server icon that `serverInfo.ts` carries inline |
+| `.github/workflows/` | CI on pull requests; npm publish and the desktop bundle on GitHub release |
 | `vite.ui.config.ts` | Vite build config for MCP App UI entries |
 | `ui/geogrid-heatmap/` | Geo-grid heatmap MCP App — interactive Google Maps widget |
 | `_spec/` | Internal development specs (gitignored, not published) |

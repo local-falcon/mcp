@@ -10,6 +10,7 @@ import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { v4 as uuidv4 } from "uuid";
 import { getServer, VERSION } from "./server.js";
+import { REGISTRATION_LOGO_URI, SERVER_ICON_PNG_BASE64 } from "./serverInfo.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 // Bounded replacement for the SDK's example InMemoryEventStore, which has no
@@ -716,6 +717,16 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
     res.status(200).send("Qwq9UUOPu2HyUuzn_O5BqcB-vEX_O12G2JvAQbsDQ9w");
   });
 
+  // The server icon, for clients and browsers that ask the host for one. The
+  // bytes are the same PNG sent inline in the server details (serverInfo.ts),
+  // decoded once, so there is no file path to resolve at run time.
+  const favicon = Buffer.from(SERVER_ICON_PNG_BASE64, "base64");
+  app.get("/favicon.ico", (_req: Request, res: Response): void => {
+    res.set("Content-Type", "image/png");
+    res.set("Cache-Control", "public, max-age=86400");
+    res.status(200).send(favicon);
+  });
+
   // Health check endpoints
   app.get("/ping", (_req: Request, res: Response): void => {
     res.status(200).json({ status: "ok", message: "Local Falcon MCP server is up." });
@@ -922,7 +933,7 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
       client_id: "74e0d6e848652234efed.localfalconapps.com",
       client_id_issued_at: Math.floor(Date.now() / 1000),
       client_name: clientMetadata.client_name || "LocalFalcon MCP",
-      logo_uri: "https://www.localfalcon.com/uploads/identity/logos/471387_local-falcon-logo.png",
+      logo_uri: REGISTRATION_LOGO_URI,
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",

@@ -123,8 +123,8 @@ describe("feedback tool registration", () => {
       expect(ask).toBeGreaterThan(-1);
       expect(ask).toBeLessThan(submit.description.indexOf("draft the subject"));
       expect(submit.description).toContain(how);
-      // The operational rules ship in the server-info description.
-      expect((client.getServerVersion() as any)?.description).toContain("always ask whether they have screenshots to attach");
+      // The rule for when to send feedback ships in the server instructions.
+      expect(client.getInstructions()).toContain("Send feedback (submitLocalFalconFeedback) only when the user asks");
     }
   });
 

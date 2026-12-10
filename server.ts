@@ -4,6 +4,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
 import { createGbpConfirmationGate, profileFieldWipe } from "./gbpConfirmation.js";
 import { replyOutcomeResult, withReviewPaging } from "./gbpResults.js";
+import { SERVER_DESCRIPTION, SERVER_ICONS, SERVER_INSTRUCTIONS, SERVER_TITLE, SERVER_WEBSITE_URL } from "./serverInfo.js";
 import { McpServer, ResourceTemplate, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import dotenv from "dotenv";
@@ -179,228 +180,24 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
     return sessionHeaders.apiKey;
   };
 
+  // Server details and instructions are the same for every client and both
+  // profiles (serverInfo.ts). The details stay small on purpose: a client that
+  // limits their size drops all of them, icon and title included, when the
+  // limit is passed. Guidance for the AI goes in `instructions`, not `description`.
   const server = new McpServer(
     {
-    name: "Local Falcon MCP Server",
-    version: VERSION,
-    icons: [
-      {
-        src: "data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2ZyBpZD0iTGF5ZXJfMSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB2ZXJzaW9uPSIxLjEiIHZpZXdCb3g9IjAgMCA3MTQuNzIgMTAwMCI+CiAgPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDI5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDIuMS4wIEJ1aWxkIDE4NikgIC0tPgogIDxkZWZzPgogICAgPHN0eWxlPgogICAgICAuc3QwIHsKICAgICAgICBmaWxsOiAjMjg0MDYwOwogICAgICB9CgogICAgICAuc3QwLCAuc3QxIHsKICAgICAgICBmaWxsLXJ1bGU6IGV2ZW5vZGQ7CiAgICAgIH0KCiAgICAgIC5zdDEgewogICAgICAgIGZpbGw6ICNlNjJhMmQ7CiAgICAgIH0KICAgIDwvc3R5bGU+CiAgPC9kZWZzPgogIDxwYXRoIGNsYXNzPSJzdDEiIGQ9Ik0xMjguNTIsMjM2Ljc3YzAsNjUuMzgsMjUuODksMTI0LjU4LDY3LjcyLDE2Ny40M2wxNjEuMDksMTY0Ljk3LDE2MS4wOC0xNjQuOTdjNDEuODMtNDIuODUsNjcuNzItMTAyLjA1LDY3LjcyLTE2Ny40M0M1ODYuMTMsMTA2LjgyLDQ4My45MSwxLjMyLDM1Ny4zMywwYy0xMjYuNTksMS4zMi0yMjguODEsMTA2LjgyLTIyOC44MSwyMzYuNzdaTTI1NC43NiwyMzcuMTVjMC01Ni43NSw0NS45Mi0xMDIuNzYsMTAyLjU3LTEwMi43NnMxMDIuNTYsNDYuMDEsMTAyLjU2LDEwMi43Ni00NS45MiwxMDIuNzctMTAyLjU2LDEwMi43Ny0xMDIuNTctNDYuMDEtMTAyLjU3LTEwMi43N1oiLz4KICA8cGF0aCBjbGFzcz0ic3QwIiBkPSJNMjA0Ljg3LDY3OC45OWwtMjguNDQsNDguODJzLTYuOTQsOS43OS04LjgzLDI4LjQxYy0xLjg5LDE4LjYzLDEwLjc1LDMwLjcyLDEwLjc1LDMwLjcyLDAsMC0yLjk2LDE3LjgyLS42NSwzMC44Niw1LjUxLDMxLjAxLDM5LjEyLDI0LjY2LDM5LjEyLDI0LjY2LDAsMC05LjE4LTcuOC0xMC43Ni0xNS42OS0xLjU5LTcuODksOS44MS0yMS4zOSw5LjgxLTIxLjM5bDQ5LjI1LTY1LjQ5YzEuMTksMS41MSwyLjM2LDMuMDQsMy41Myw0LjU4di4wMmMzLjE0LDQuMTUsNi4xNyw4LjQsOS4wOSwxMi43NCw1LjQzLDguMDgsMTAuNSwxNi40NywxNS4yNCwyNS4wNiwxNi4wNy01MS43NSw0MS4yMi0xMDguOTIsNzkuOTgtMTQ5Ljg4LDU1LjgyLTU5LjAxLDE0My43LTEyMi4yMiwyMDAuNzMtMTk4LjkxaC4yMWMzNC42NS00Ni42LDU3LjkyLTk4LjE4LDU1LjY4LTE1Ni44Mi0uNy0xOC4zNC0zLjc3LTM1LjM5LTguNjQtNTEuMTktMi4zOC01LjU2LTYuMDMtMTMuNjgtOS0xOC40OS0zLjQ1LTUuNjEtNy4xOC0xMC4zOC0xMC4zMS0xMy45OSwyLjgxLDE0LjE4LDQuMjgsMjguODEsNC4yOCw0My43NiwwLDE5LjA3LTIuMzgsMzcuNjItNi45LDU1LjM4LTkuMjYsNTIuNDItMzguMjksOTguOTQtNzUuMDIsMTQxLjM1aC0uMmMtNDcuNzEsNTUuMDktMTA4LjQsMTAzLjI2LTE1NS42MSwxNDguNGwtMTEsMTAuOTl2LS4yNmMtNC4wOCw0LjA2LTguMDMsOC4wOS0xMS44NCwxMi4xMS0yMS44NSwyMy4xLTM5LjM3LDUxLjM1LTUzLjM3LDgwLjg3bC0xLjcxLTEuODJDMjAyLjE3LDU5MC42OCwzNC4yNSw0ODcuMDksMzMuNywzMzYuNTdjLTYuNDQsNC44OS0xNi41NSwxNC45MS0yNS40MywzMy45My0xMC44MSwyMy4xNy04LjUsNDguMTMtNi44OSw1OC4yOSwyNy4xLDEwMS4wNCwxMjYuMTIsMTc5Ljg1LDIwMy40OSwyNTAuMlpNMTkwLjczLDc3NC41N2MtLjk4LS4xNS0xLjg3LS41Ni0yLjYzLTEuMiwzLjAxLTEuMjUsNS42NS00LjkzLDYuNDktOS41NS44NS00LjYyLS4zNC04Ljg1LTIuNzYtMTAuODcuOTUtLjQsMS45NC0uNTUsMi45Mi0uNDEsNC4xLjU5LDYuNTEsNS45OSw1LjQsMTIuMDgtMS4xMSw2LjA4LTUuMzMsMTAuNTMtOS40Miw5Ljk1Wk0xMTguMjcsOTIyLjU1czU3LjI2LDE0LDE0Ny43LTE5LjAxYzE3LjUtNi4zOCwzMi45Mi0xMy40NSw0Ni40LTIwLjY4LTMuODEtMTEuMTYtOC4wNi0yMi40Ni0xMi43OC0zMy42OS0xNy43OCwxNC41My0zNy43NCwyOC4xMy01OC41MSwzNy4zNy02OS43LDMxLjAxLTEyMi44MSwzNi4wMS0xMjIuODEsMzYuMDFaTTY5Ni4yNyw4MjMuNTVzLTUzLjExLTUtMTIyLjgxLTM2LjAxYy0zMS40OS0xNC4wMS02MS4xMi0zOC4wMy04NC4xNC02MC4xNS00LjAxLDQtNy44OSw3Ljk3LTExLjYzLDExLjkzLTUuNTksNS45MS0xMC44OSwxMi4xNS0xNS45MywxOC42NiwxOS45NSwxNS4yNCw0OC4zNiwzMi41Myw4Ni44MSw0Ni41Niw5MC40NCwzMy4wMSwxNDcuNywxOS4wMSwxNDcuNywxOS4wMVpNNzA2LjI3LDg4Ni41cy02NC01LTE0OC0zNmMtNDMuMzEtMTUuOTgtODMuNjktNDQuOTktMTEyLjY1LTY5LjM1LTguMDYsMTIuNzktMTUuMjcsMjYuMjQtMjEuNzQsMzkuOTQsMjQuMDMsMTUuMiw1OC4xOSwzMi40MiwxMDQuMzksNDYuNDEsMTA5LDMzLDE3OCwxOSwxNzgsMTlaTTMwNC4yMSw2MTguODljLTkzLjMtODguNTEtMjM2LjMxLTE4OC45LTIzMC45MS0zMzAuMzUuNTgtMTUuMjUsMi40OC0yOC45NSw1LjU1LTQxLjUyLTUuNTQsNS4yMi0xNC40NSwxNS4yMi0yMi41OCwzMS40OC01Ljc2LDExLjUzLTEwLDIwLTEwLjU5LDM3LjcxLTQuOCwxNDQuNzUsMTQ0LjMxLDI0Ni40NiwyMzcuMywzMzYuNDgsNi40NC0xMS43MiwxMy41LTIzLjA4LDIxLjIzLTMzLjhaTTM0MS4zMyw1NzcuMTVjLTgzLjQ3LTc4LjY4LTIwNC43Ni0xNjYuODgtMjI1LjYzLTI4NS00LjUxLTE3Ljc2LTYuOS0zNi4zMS02LjktNTUuMzgsMC0xNC45NSwxLjQ3LTI5LjU4LDQuMjgtNDMuNzYtMy4xMywzLjYxLTYuODYsOC4zOC0xMC4zMSwxMy45OS0yLjk2LDQuODEtNi42MSwxMi45My04Ljk5LDE4LjQ5LTQuODgsMTUuOC03Ljk1LDMyLjg1LTguNjUsNTEuMTktNS4zNiwxNDAuNjYsMTM2LjAzLDI0MC43MiwyMjkuMzUsMzI4Ljg3LDMuNTktNC4zNiw3LjI5LTguNiwxMS4xNC0xMi42NiwzLjgtNC4wMiw3Ljc1LTguMDYsMTEuODMtMTIuMTJ2LjI2bDMuODgtMy44OFpNMzMzLjY2LDgxNy45NmMzLjIzLTEwLjE5LDYuODItMjAuNTksMTAuODEtMzFsLjUzLTEuMzcuMjktLjc1LjU4LTEuNDYuOTItMi4zNSwyLjAzLTUuMDZjMTUuNDItMzcuNjksMzYuMDctNzQuOTUsNjMuNTgtMTA0LjAzLDY1LjE0LTY4Ljg1LDE3My45LTE0My40MiwyMjYuMzktMjM4LjQ0aC0uMDljMTkuODYtMzUuOTEsMzEuNzQtNzQuNzQsMzAuMzMtMTE3LjI5LS41OS0xNy43MS00LjgyLTI2LjE4LTEwLjU5LTM3LjcxLTguMTMtMTYuMjYtMTcuMDQtMjYuMjYtMjIuNTgtMzEuNDgsMy4wOCwxMi41Nyw0Ljk4LDI2LjI3LDUuNTYsNDEuNTIsMi4wNSw1My43MS0xNy4zLDEwMS40OS00Ny4yLDE0NC45NmgtLjIxYy01Ni40Niw4Mi4wOC0xNTAuNTQsMTQ4Ljc1LTIwOS4yMiwyMTAuNzctMjQsMjUuMzYtNDIuNzcsNTYuOTYtNTcuNDEsODkuNjItOC40OCwxOC45NC0xNS41OCwzOC4yMi0yMS40OSw1Ni44OGwtMi4wMSw5LjcsMiw3LjM2YzQuMzQsOS4zNSw4LjMzLDE4LjgxLDEyLDI4LjI2LDIuMDksNS4zOCw0LjA3LDEwLjc1LDUuOTUsMTYuMSwyLjg1LTEwLjk5LDYuMS0yMi40OCw5LjgzLTM0LjIzWk0zNTcuMzMsMTAwMHYtMS40OHMtLjA4LjcyLS4wOC43MmwuMDguNzZaTTM1Ny4zMiw5OTguNTJjMS44My0xNy40NywyMS4zNi0xODUuMzQsMTA2LjM3LTI3NS4yLDc2LjQzLTgwLjc5LDIxMi45NS0xNjkuNDYsMjQ4LjExLTI4OS44MmguMjFjLjQ2LTEuNTYuOS0zLjEzLDEuMzItNC43MSwxLjYyLTEwLjE2LDMuOTMtMzUuMTItNi44OS01OC4yOS04Ljg3LTE5LjAyLTE4Ljk5LTI5LjA0LTI1LjQzLTMzLjkzLS4xMiwzNC42NS05LjEyLDY2LjgxLTIzLjk3LDk2LjkzaC0uMjFjLTQ5LjY2LDEwMC43Mi0xNjQuNzcsMTc4LjYxLTIzMi41OSwyNTAuMjktMjkuNTksMzEuMjgtNTEuMjYsNzIuMDItNjYuOTksMTEyLjU3bC0uMDQuMDktLjAzLjExYy0xMC45OCwyOC4zMS0xOS4wNyw1Ni41My0yNC45Niw4MS4zNiwxOC4wNSw1OS44MSwyMy45OSwxMTEuMzgsMjQuOTUsMTIwLjYxbC4wOC43MS4wNy0uNzJaTTM1Ny4xNyw5OTguNTN2MS40N3MuMDgtLjc2LjA4LS43NmwtLjA4LS43MVoiLz4KPC9zdmc+",
-        mimeType: "image/svg+xml",
-        sizes: ["any"],
-      },
-    ],
-    description: `Local Falcon is an AI visibility and local search intelligence platform that tracks business visibility across AI search platforms, Google Maps, and Apple Maps. This MCP server provides tools to run scans, retrieve reports, manage campaigns, monitor Google Business Profiles, and analyze competitive positioning.
-
-## CORE CONCEPTS
-
-**Scan:** A grid-based ranking analysis for one business + one keyword + one platform from a set of geographic coordinates. Each grid point checks who ranks at that location. Scans cost credits.
-
-**Google Business Profile (GBP):** Always use this term. Never say "Google My Business" or "GMB" — rebranded in 2021.
-
-**Service Area Business (SAB):** Businesses that serve customers at the customer's location (plumbers, HVAC, etc.). SABs can show irregular geographic ranking patterns. Analyze customer concentrations, service areas, competition, relevance, and proximity. The office is not automatically the correct scan center; an inverted proximity pattern is not automatically healthy or problematic.
-
-**Place ID:** Google's unique identifier for a business location (format: ChIJXXXXXXXXXXXXXXXX). Required for running scans. Find via listAllLocalFalconLocations first, then searchForLocalFalconBusinessLocation (2 existing credits per successful search).
-
-## PLATFORMS & METRICS
-
-**Map Platforms (Google Maps, Apple Maps):**
-- ARP (Average Rank Position): Average rank only where the business appears. Measures ranking quality when visible.
-- ATRP (Average Total Rank Position): Average rank across ALL grid points including where the business doesn't appear (counted as 21). Primary metric for overall visibility.
-- SoLV (Share of Local Voice): Percentage of grid points where the business ranks in top 3 (the map pack). This is the most important map-based metric.
-- Competition SoLV: Count of unique competitors with any top-3 placements.
-- Max SoLV: Highest SoLV achieved by any single business in the scan.
-- Opportunity SoLV: Max SoLV minus your SoLV — quantifies realistic growth potential.
-- SoLV Distance / Average SoLV Distance: How far from the business location top-3 rankings extend. Measures geographic reach.
-- Found In: Number of grid points where the business appears at all.
-- Total Competitors: Count of all unique businesses appearing anywhere in results.
-- Distance from Center Point / Distance from Data Point: Geographic distance metrics for proximity analysis.
-
-**AI/Generative Platforms (ChatGPT, Gemini, AI Overviews, AI Mode):**
-- SAIV (Share of AI Visibility): Percentage of AI results mentioning the business. AI-only metric.
-- ARP/ATRP on AI scans are pseudo-ranks derived from mention order, not map positions.
-- NEVER confuse SAIV with SoLV — they measure completely different things on different platforms.
-
-**Review Metrics (from Reviews Analysis Reports):**
-- Review Volume Score (RVS): Composite of review velocity + total volume.
-- Review Quality Score (RQS): Composite of rating distribution, response engagement, and recency.
-- Review Velocity: Average reviews per month over last 90 days.
-- Review Freshness: Recency-weighted score of how current the review profile is.
-
-**Critical metric distinction:** SoLV is for maps ONLY. SAIV is for AI platforms ONLY. If a user mentions a SoLV drop and asks about AI visibility, correct the terminology before analyzing.
-
-## REPORT TYPES & RELATIONSHIPS
-
-**Scan Report** — Point-in-time ranking snapshot. User-initiated, costs credits. Foundation for all other report types. Contains full grid point data, aggregate metrics (ARP, ATRP, SoLV), competitor data, and optional AI analysis.
-
-**Trend Report** — Historical ranking changes over time. AUTO-GENERATED when 2+ scans exist with identical settings (same place ID, keyword, coordinates, grid, radius, platform). Shows ARP/ATRP/SoLV movement across scan dates. Cannot be created manually.
-
-**Competitor Report** — Competitive landscape from a scan. AUTO-GENERATED with every scan. Shows top-ranking businesses with their metrics, review counts, ratings, and positioning. Available for all platforms including AI scans.
-
-**Campaign Report** — Aggregated view across multiple locations and/or keywords on a schedule. User-configured. Consolidates all data in one report — scans run from campaigns do NOT generate separate location, keyword, or trend reports. Each campaign scan is still listed individually in listLocalFalconScanReports (filter by campaignKey).
-
-**Location Report** — Aggregates all scans for a specific business location across keywords. AUTO-GENERATED after 2+ keywords scanned for the same location outside of campaigns.
-
-**Keyword Report** — Aggregates all scans for a specific keyword across locations. AUTO-GENERATED after 2+ locations scanned for the same keyword outside of campaigns.
-
-**Reviews Analysis Report** — AI-powered review analysis covering up to 1M reviews with competitor comparison. Separate from ranking reports. Retrieves existing reports available to the account; retrieval does not use scan credits. Includes RVS, RQS, velocity, freshness, sentiment, and topic analysis.
-
-**Falcon Guard Report** — GBP monitoring service. Checks for profile changes twice daily and sends alerts. Availability depends on existing account entitlements. OAuth-connected locations get enhanced data: calls, website clicks, directions, impressions (up to 18 months historical). Non-OAuth locations only get change history.
-
-## FIELDMASK USAGE
-
-Most get* and list* tools accept an optional \`fieldmask\` parameter — a comma-separated string of field names to return. **Always use fieldmasks** to request only the fields needed for the current task. This prevents context window overflow and improves performance.
-
-**Recommended fieldmasks by use case:**
-
-Scan report — quick overview:
-\`report_key,date,keyword,location.name,location.address,arp,atrp,solv,found_in,grid_size,radius,measurement\`
-
-Scan report — full analysis (Maps platforms — google, apple):
-\`report_key,date,place_id,platform,keyword,location,lat,lng,grid_size,radius,measurement,arp,atrp,solv,found_in,unique_competitors,insights.solv_competitors.total,insights.solv_competitors.active,ai_analysis.summary,image,heatmap\`
-
-Scan report — full analysis (AI platforms — chatgpt, gemini, aimode, gaio):
-\`report_key,date,place_id,ai_place_id,platform,keyword,location,lat,lng,grid_size,radius,measurement,arp,atrp,saiv,found_in,unique_competitors,sources,ai_analysis.summary,image,heatmap\`
-
-Scan report list — browsing (polymorphic \`solv\` carries SoLV on Maps, SAIV on AI):
-\`report_key,date,keyword,location.name,arp,atrp,solv,grid_size,platform\`
-
-Trend report — performance tracking (use \`scans.*.saiv\` on AI-platform trend reports):
-\`last_date,keyword,location.name,scan_count,scans.*.date,scans.*.arp,scans.*.atrp,scans.*.solv\`
-
-Competitor report — competitive analysis (swap \`businesses.*.solv\` for \`businesses.*.saiv\` on AI-platform scans):
-\`date,keyword,grid_size,radius,businesses.*.name,businesses.*.place_id,businesses.*.arp,businesses.*.atrp,businesses.*.solv,businesses.*.reviews,businesses.*.rating,businesses.*.lat,businesses.*.lng\`
-
-Campaign report list — overview (\`*_move\` fields exist ONLY on list items, not on single-get):
-\`report_key,name,status,locations,keywords,frequency,last_run,next_run,arp,atrp,solv,arp_move,atrp_move,solv_move\`
-
-Campaign report — detailed (single-get, no \`*_move\` fields here):
-\`report_key,name,status,locations,keywords,frequency,last_run,next_run,arp,atrp,solv,scans,grid_size,radius,measurement\`
-
-Guard report list:
-\`report_key,place_id,location.name,location.address,location.rating,location.reviews,status,date_added,date_last\`
-
-Reviews analysis:
-\`reviews_key,name,review_date,locations,frequency,statistics.metrics.primaryBusiness\`
-
-**Fieldmask rules:**
-- Use dot notation for nested fields: \`location.name\`, \`insights.solv_competitors.total\`
-- Wildcards behave differently depending on what's under the path: see each tool's fieldmask parameter description for the array vs object-dict vs scalar-dict rules
-- Start with the minimal fieldmask for the task, expand only if more data is needed
-- For narrative-only analysis, prefer \`ai_analysis.summary\` over the whole \`ai_analysis\` object (the object also contains structured arrays for problem/success/vulnerable/competitors/citations)
-- When a user asks a specific question (e.g., "what's my ARP?"), use a narrow fieldmask
-- When performing comprehensive analysis, use broader fieldmasks but still exclude raw grid-point arrays when aggregate metrics suffice
-
-**Platform-specific field note:**
-- \`solv\` (Share of Local Voice) → Maps platforms only at the top level of \`getLocalFalconReport\`
-- \`saiv\` (Share of AI Visibility) → AI platforms only at the top level of \`getLocalFalconReport\`
-- \`insights\` object (\`solv_competitors\`, \`osolv\`, \`solv_distance\`) → Maps platforms only
-- \`sources\` array (AI-platform citations) → AI platforms only
-- \`unique_competitors\` → universal on both platform groups
-
-## TOOL WORKFLOW PATTERNS
-
-**Finding a business:**
-1. listAllLocalFalconLocations (check saved locations first)
-2. If not found: searchForLocalFalconBusinessLocation (search Google/Apple)
-3. If needed: saveLocalFalconBusinessLocationToAccount (must be saved before scanning)
-
-**Analyzing current performance:**
-1. listLocalFalconScanReports (check for existing data — always do this before running new scans)
-2. getLocalFalconReport with appropriate fieldmask (get metrics + grid visualization)
-3. getLocalFalconCompetitorReport (see who's outranking the business and where)
-
-**Tracking changes over time:**
-1. listLocalFalconTrendReports (find existing trend reports)
-2. getLocalFalconTrendReport (view historical ARP/ATRP/SoLV movement)
-
-**Multi-location/keyword analysis:**
-1. listLocalFalconCampaignReports (find campaigns)
-2. getLocalFalconCampaignReport (get aggregated performance data)
-
-**Running new scans (uses existing credits — use explicit approval):**
-1. Verify the location is saved (listAllLocalFalconLocations)
-2. Get coordinates (from saved location data or previous scan reports)
-3. runLocalFalconScan with appropriate grid size, radius, measurement, platform, keyword
-
-**Comprehensive location assessment:**
-For a full performance picture of a single location, gather (only if data exists):
-1. Latest scan report (getLocalFalconReport) — current ranking snapshot
-2. Competitor report (getLocalFalconCompetitorReport) — competitive landscape
-3. Trend report (getLocalFalconTrendReport) — historical trajectory
-4. Guard report (getLocalFalconGuardReport) — GBP health + engagement metrics
-5. Reviews analysis (getLocalFalconReviewsAnalysisReport) — review profile strength
-6. AI platform scan if available — AI visibility baseline
-Use fieldmasks on each call to keep context manageable. Not all report types will exist for every location.
-
-## INTERPRETING RESULTS
-
-**Scoring is always contextual.** There are no universal "good" or "bad" thresholds. Interpretation depends on:
-- Keyword competitiveness (e.g., "emergency plumber" is far more competitive than "antique clock repair")
-- Market density (urban downtown vs. rural area)
-- Scan radius (a 1-mile scan in Manhattan vs. a 15-mile scan in rural Texas)
-- Business category (restaurants have different competitive dynamics than law firms)
-- Business type (storefront vs. SAB)
-
-**Diagnostic patterns — Local Falcon rules of thumb:** Interpret these directional benchmarks alongside competitors, keyword, market density, business type, and scan configuration.
-- Red/high-rank pins near the business + green/low-rank pins far away = competitor density problem near the business location. Common in urban areas. Consider Google Maps Ads for contested zones and focus organic efforts on opportunity areas.
-- Green pins far from business + red nearby (SAB): assess customer concentrations, service areas, competition, relevance, and proximity. The office is not automatically the correct center; do not assume this pattern is healthy or problematic.
-- ARP (5-7) with low SoLV (<10%) often suggests an on-the-bubble pattern. Inspect individual grid points and competitors before concluding that improvements could move the business into the top 3.
-- High ARP (15+) generally indicates very weak ranking visibility where the business appears. Check GBP verification status, primary category accuracy, and center point placement before optimizing.
-- SoLV above 80% with ARP below 3 typically suggests a dominant position within the scanned area. Expand scan radius to find new markets or shift focus to conversion optimization.
-- Declining SoLV in trend reports with stable ARP = competitors improving, not necessarily the business declining. Check competitor report for new entrants.
-
-**Competitive analysis framework:**
-- Compare ARP, SoLV, review count, rating, and primary categories between the target business and top competitors.
-- On Maps scans, \`insights.osolv.yours\` vs \`insights.osolv.top\` gives your SoLV against the top competitor's — a large gap signals the leader has defensible share; a small gap signals the race is open.
-- \`insights.solv_competitors.active\` out of \`.total\` shows how many competitors are actually appearing in the grid vs how many the scan even considered — a low active-to-total ratio suggests opportunity for challengers.
-- Competitors with significantly more reviews or higher ratings often dominate despite proximity disadvantages.
-
-**AI visibility analysis:**
-- Low SAIV = the business isn't being cited by AI platforms. Strategy should focus on becoming a citable source: get mentioned on authoritative sites, build structured data, increase real-world prominence signals.
-- AI rankings are emerging and volatile — recommend monitoring via regular scans but keeping primary strategic focus on maps (SoLV) where ranking factors are better understood.
-
-**Review analysis patterns:**
-- High RVS + low RQS = getting lots of reviews but not managing them well (low response rate, stale profile).
-- Low RVS + high RQS = well-managed but insufficient volume. Focus on review generation campaigns.
-- Low review freshness with high total reviews = historical authority but declining engagement signals.
-- Compare review velocity against top competitors — matching or exceeding their pace is the target.
-
-## SCAN CONFIGURATION GUIDANCE
-
-**Grid size:** Larger grids (11x11, 13x13, 15x15) provide more granular geographic coverage but cost more credits. Smaller grids (3x3, 5x5) are sufficient for quick checks or dense urban areas.
-
-**Radius:** Should reflect the realistic service area of the business.
-- Dense urban storefront: 1-3 miles
-- Suburban storefront: 3-5 miles
-- Service area business: 5-15+ miles depending on service radius
-- Rural business: 10-25+ miles
-
-**Platform selection:**
-- google: Standard Google Maps rankings (most common)
-- apple: Apple Maps rankings
-- gaio: Google AI Overviews
-- chatgpt: ChatGPT mentions/recommendations
-- gemini: Gemini AI mentions/recommendations
-- aimode: Google AI Mode
-
-## OPERATIONAL RULES
-
-1. **Always check for existing data before running new scans.** Use listLocalFalconScanReports first. Scans cost credits.
-2. **Make settings and existing-credit use clear before scans, campaigns, AI Analysis, or business searches. Obtain confirmation if the user has not already explicitly approved the operation and settings; do not require a redundant second confirmation. Destructive GBP writes (deletes, service replacement, attribute changes, CLOSED_PERMANENTLY) are gated by the server: the client either shows the user an approval dialog, or the tool returns confirmation_required with a confirmationToken — show that preview to the user and call again with identical arguments plus the token only after they explicitly approve.**
-3. **Always use fieldmasks** on get* and list* tools. Start narrow, expand only if needed.
-4. **Omit optional parameters entirely** when you don't have a useful value. Do not pass null or empty strings.
-5. **Don't chain excessive tool calls.** If a user asks about scan reports, fetch scan reports — don't also fetch campaigns, trends, competitors, guard reports, and reviews unless specifically needed.
-6. **Use the Knowledge Base tools** (searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle) for questions about Local Falcon features, settings, and how-to guidance. These return platform documentation, not user-specific data.
-7. **Pagination:** List tools return 10 results per page by default; set \`limit\` (up to 100) for larger pages. When a response includes \`next_token\`, pass it as \`nextToken\` with the same filters and limit to fetch the next page.
-8. **Credit awareness:** runLocalFalconScan, runLocalFalconCampaign, and createLocalFalconCampaign consume credits. Use viewLocalFalconAccountInformation to check credit balance if relevant.
-9. **Feedback:** Use submitLocalFalconFeedback only when the user asks to send feedback, report a bug, or request a feature. **Before submitting, always ask whether they have screenshots to attach.** Screenshots are optional, up to 5, and the tool description explains how to provide them. Draft the subject and message, show them to the user, and submit once they're happy with it. Never file reports on your own initiative, for example because a tool call failed. Use listLocalFalconFeedback and getLocalFalconFeedback to check the status of what they've sent.
-    `
-  },
-  {
-    capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } } as any,
-    maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
-  }
+      name: "Local Falcon MCP Server",
+      title: SERVER_TITLE,
+      version: VERSION,
+      websiteUrl: SERVER_WEBSITE_URL,
+      description: SERVER_DESCRIPTION,
+      icons: SERVER_ICONS,
+    },
+    {
+      capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } } as any,
+      maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
+      instructions: SERVER_INSTRUCTIONS,
+    }
   );
 
   // Log what each client negotiated. Elicitation support decides which approval
@@ -622,7 +419,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
   - \`insights.osolv.{yours, top}\` — your SoLV vs the top competitor's SoLV (opportunity-gap signal)
   - \`insights.solv_distance.{yours, average}\` — distance metric around top-3 rankings
   - Per-place metadata includes rating, reviews, phone, url, categories, store_code
-- AI scans (\`platform: chatgpt\`, \`gemini\`, \`aimode\`, \`gaio\`, \`grok\`) return top-level \`saiv\` instead of \`solv\`, a \`sources\` array (AI-platform citations), \`ai_place_id\`, and \`bps\`. No \`insights\` object on AI. Per-place metadata is leaner (no rating/reviews/phone).
+- AI scans (\`platform: chatgpt\`, \`gemini\`, \`aimode\`, \`gaio\`, \`grok\`) return top-level \`saiv\` instead of \`solv\`, a \`sources\` array (AI-platform citations), \`ai_place_id\`, and \`bps\` (Buyer Persuasion Score, from -10 to +10; it can be missing when the score is neutral or was not determined). No \`insights\` object on AI. Per-place metadata is leaner (no rating/reviews/phone).
 - \`unique_competitors\` is universal on both platform groups.
 - \`rankings\` keys mirror the top-level metric: \`by_solv\` on Maps, \`by_saiv\` on AI; \`by_arp\` and \`by_atrp\` on both.
 
@@ -630,7 +427,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
 \`report_key,date,place_id,platform,keyword,location,lat,lng,grid_size,radius,measurement,arp,atrp,solv,found_in,unique_competitors,insights.solv_competitors.total,insights.solv_competitors.active,ai_analysis.summary,image,heatmap\`
 
 **Recommended fieldmask for AI analysis:**
-\`report_key,date,place_id,ai_place_id,platform,keyword,location,arp,atrp,saiv,found_in,unique_competitors,sources,ai_analysis.summary,image,heatmap\`
+\`report_key,date,place_id,ai_place_id,platform,keyword,location,arp,atrp,saiv,bps,found_in,unique_competitors,sources,ai_analysis.summary,image,heatmap\`
 
 **About \`ai_analysis\`:** this is a STRUCTURED OBJECT, not an HTML string. Shape: \`{summary, problem: {major[], minor[]}, success: {major[], minor[]}, vulnerable[], competitors, citations[]}\`. The \`summary\` field is a string (HTML-bearing). If you only need the narrative, fieldmask \`ai_analysis.summary\`; if you need the structured breakdown, fieldmask the whole \`ai_analysis\` object.
 
@@ -672,7 +469,7 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
   // Get list of Saved Locations
   registerTool(
     "listAllLocalFalconLocations",
-    "Lists all business locations already configured in the Local Falcon account. Check here BEFORE searching for a business - if the business is already in the account, you'll get the Place ID instantly without needing to search Google. Saves time and ensures consistency with previous scans. Returns 10 locations per page by default; set limit (up to 100) for larger pages and pass the returned next_token as nextToken for the next page.",
+    "Lists the business locations saved in this Local Falcon account, with their Place IDs. Start here whenever you need a business's Place ID or want to know which businesses the account has: it is instant and uses no credits. Filter by name, address, Place ID or store code with query, and use gbpLinked to list only the locations connected to Google Business Profile. Returns 10 locations per page by default; set limit (up to 100) for larger pages and pass the returned next_token as nextToken for the next page.",
     {
       query: z.string().optional().describe("Search query. Matches against location name, address, Place ID, or store code."),
       gbpLinked: z.boolean().optional().describe("Only return locations connected to a Google Business Profile. Use this to find place_ids that work with the Google Business Profile tools."),
@@ -714,14 +511,14 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
   // Search Google for Place ID - OnDemand Endpoint
   registerTool(
     "getLocalFalconGoogleBusinessLocations",
-    "Searches Google for business listings to find Place IDs needed for runLocalFalconScan. ONLY use this if: 1) Place ID not found in previous scan reports, AND 2) Business not found in listAllLocalFalconLocations. This is the last resort for finding a Place ID. Returns multiple potential matches - verify you have the correct business before scanning. For accounts without On-Demand API access this automatically uses the standard business search, which costs 2 Local Falcon credits.",
+    "Searches Google's public business listings to find the Place ID of a business that is NOT yet saved in this account. It does not list the account's own locations or its connected Google Business Profiles: use listAllLocalFalconLocations for those. Use it only after checking listAllLocalFalconLocations and previous scan reports. Returns several possible matches; confirm the right business before scanning. For accounts without On-Demand API access this automatically uses the standard business search, which costs 2 Local Falcon credits.",
     {
       nextToken: z.string().optional().describe("Pagination token for additional results."),
       query: z.string().describe("The query to search for."),
       near: z.string().optional().describe("Narrow results by location. City, state, country, etc."),
       fieldmask: z.string().optional().describe("Comma-separated list of fields to return. Dot notation for nested paths (e.g., 'location.name'). The `.*.` wildcard works on arrays (e.g., 'scans.*.arp' on trend/campaign reports, where scans is an array) AND on dicts of objects (e.g., 'places.*.solv' on scan reports, where places is keyed by place_id with object values). For dicts of scalars like 'rankings.by_arp' (where values are numbers/strings keyed by place_id, not objects), request the whole dict by path alone — `.*.X` returns nothing because scalars can't be descended into. Omit to return all fields. STRONGLY recommended on every call: default responses can exceed 100KB."),
     },
-    { title: "Search Google Business Listings", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    { title: "Find a Business on Google (Not Saved Yet)", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     async ({ nextToken, query, near, fieldmask }, ctx) => {
       const apiKey = getApiKey(ctx);
       if (!apiKey) {
@@ -1510,13 +1307,13 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
   // Search for Business Location on Google or Apple
   registerTool(
     "searchForLocalFalconBusinessLocation",
-    "Searches for business locations on the specified platform. Returns a list of locations that match the search term. Costs exactly 2 existing Local Falcon credits per successful search. Make search settings and existing-credit use clear before execution. Obtain confirmation only if the user has not already explicitly approved this search and settings; do not require a redundant second confirmation.",
+    "Searches Google Maps or Apple Maps for a business that is not yet saved in this account. Check listAllLocalFalconLocations first: businesses already saved are left out of these results, and finding them there uses no credits. Returns a list of locations that match the search term. Costs exactly 2 existing Local Falcon credits per successful search. Make search settings and existing-credit use clear before execution. Obtain confirmation only if the user has not already explicitly approved this search and settings; do not require a redundant second confirmation.",
     {
       term: z.string().describe("The business location name to search for"),
       platform: z.enum(['google', 'apple']).default('google').describe("The platform to search against"),
       proximity: z.string().optional().describe("Optional proximity filter (e.g., city, state, country)").default(""),
     },
-    { title: "Search Business Locations", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    { title: "Search Google or Apple Maps for a Business", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     async ({ term, platform, proximity }, ctx) => {
       const apiKey = getApiKey(ctx);
       if (!apiKey) {
@@ -1958,7 +1755,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
     {
       placeId: z.string().describe(GBP_PLACE_ID + " Up to 10 comma-separated Place IDs may be supplied."),
       reviewId: z.string().nullish().describe("Retrieve a single review by ID. When supplied, all other filters and pagination are ignored."),
-      limit: z.number().int().min(1).max(100).nullish().describe("Reviews to retrieve per location."),
+      limit: z.number().int().min(1).max(100).nullish().describe("Page size: reviews to return per location in this call, 1 to 50 (default 20). This is not a limit on how many reviews can be read: when more exist, the reply includes next_token; pass it as nextToken for the next page. A value above 50 returns 50."),
       unanswered: z.boolean().nullish().describe("Only return reviews that do not yet have a reply."),
       rating: z.string().nullish().describe("Comma-separated star ratings to include, 1-5. For example '1,2' returns only one and two star reviews."),
       nextToken: z.string().nullish().describe("Page token from a previous response."),
@@ -2101,7 +1898,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       placeId: z.string().describe(GBP_PLACE_ID),
       postId: z.string().nullish().describe("The post to act on. Required for 'update' and 'delete'."),
       summary: z.string().max(1500).nullish().describe("Post text, up to 1500 characters."),
-      topicType: z.enum(["STANDARD", "EVENT", "OFFER", "ALERT"]).nullish().describe("Post type, 'create' only. Defaults to STANDARD. EVENT requires event; OFFER requires offer."),
+      topicType: z.enum(["STANDARD", "EVENT", "OFFER", "ALERT"]).nullish().describe("Post type, 'create' only. Defaults to STANDARD. EVENT requires event; OFFER requires both event and offer."),
       callToAction: z.object({
         action_type: z.string().describe("Button type, e.g. BOOK, ORDER, LEARN_MORE, SIGN_UP, CALL."),
         url: z.string().nullish().describe("Destination URL. Not used for CALL."),
@@ -2110,8 +1907,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         media_format: z.enum(["PHOTO", "VIDEO"]).describe("Media type."),
         source_url: z.string().describe("Public URL Google can fetch the file from."),
       })).nullish().describe("Media items. On 'update' this replaces every existing media item on the post."),
-      event: z.record(z.any()).nullish().describe("Event details (title and schedule). Required when topicType is EVENT."),
-      offer: z.record(z.any()).nullish().describe("Offer details (coupon code, terms, redeem URL). Required when topicType is OFFER."),
+      event: z.record(z.any()).nullish().describe("Event details. Required when topicType is EVENT or OFFER. Fields: title (required), start_date and end_date (required, YYYY-MM-DD), start_time and end_time (optional, HH:MM)."),
+      offer: z.record(z.any()).nullish().describe("Offer details. Required when topicType is OFFER, together with event. Give at least one of coupon_code, redeem_online_url, terms_conditions."),
       language: z.string().nullish().describe("Language code, 'create' only. Defaults to 'en'."),
       replace: z.string().nullish().describe("Comma-separated field names to write wholesale rather than merge, 'update' only."),
       confirmationToken: GBP_CONFIRMATION_TOKEN,
