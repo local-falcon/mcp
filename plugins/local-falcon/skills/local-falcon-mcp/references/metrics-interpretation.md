@@ -14,7 +14,7 @@ ARP measures ranking quality only where the business appears in search results. 
 
 ## ATRP (Average Total Rank Position)
 
-ATRP averages across ALL grid points, assigning position 21 to any grid point where the business does not appear. This makes it the most comprehensive single metric for overall visibility health.
+On maps scans, ATRP averages across ALL grid points, assigning position 21 to any grid point where the business does not appear (maps return 20 results per point, so 21 is one worse than the worst real rank). This makes it the most comprehensive single metric for overall map visibility. On AI scans, ARP and ATRP are pseudo-ranks derived from the order businesses are named in each answer, not map positions.
 
 **Illustrative examples of how ATRP relates to ARP (not thresholds):**
 - ARP 4.0, ATRP 5.0: Strong and consistent — good rankings with broad coverage.
@@ -25,7 +25,7 @@ ATRP averages across ALL grid points, assigning position 21 to any grid point wh
 
 ## SoLV (Share of Local Voice)
 
-SoLV measures the percentage of grid points where the business appears in the top 3 positions (the map pack). Maps only — Google Maps and Apple Maps.
+SoLV measures the percentage of active grid points where the business appears in the top 3 positions (the map pack). Maps only — Google Maps and Apple Maps. Points the user switched off (water, farmland, outside the service area) are left out of both the cost and the denominator, so two scans compare only if the same points were active.
 
 **Why top 3 matters:** On Google Maps, the default local pack shows 3 results. Position 4+ requires the user to click "More places." The drop-off in visibility and clicks between position 3 and position 4 is dramatic.
 
@@ -40,9 +40,14 @@ SoLV measures the percentage of grid points where the business appears in the to
 - Improving SoLV with stable ARP: Geographic reach is expanding — the business is breaking into top-3 in grid areas where it previously ranked 4-7.
 - Declining SoLV with declining ARP: Genuine ranking deterioration. Investigate GBP changes, review velocity drops, or algorithm updates.
 
-## SAIV (Share of AI Visibility)
+## SAIV (Share of AI Voice)
 
-SAIV measures the percentage of AI-generated results that mention the business. AI platforms only.
+At each grid point the AI's answer names a list of businesses. SAIV is the share of those lists that include this business. A point where the AI named no business at all, or where Google showed no AI Overview, has no list to be on and is left out. AI platforms only.
+
+**Reading it correctly:**
+- SAIV can read high while the map shows not-found points, because those points may have had no list. Read Found In and the map alongside SAIV.
+- On Google AI Overviews, Google often shows no AI Overview at many points for local searches, so the SAIV denominator can be much smaller than the grid. Say how many points the result rests on when it is small.
+- `sources` lists the pages the AI cited. They show which sites shape the answer for this keyword and area, and where competitors are being mentioned.
 
 **Key differences from SoLV:**
 - SoLV measures positional ranking on a map grid. SAIV measures whether the business is mentioned at all in an AI response.
@@ -57,12 +62,22 @@ SAIV responds to different optimization levers than SoLV:
 - Ensure consistent NAP (name, address, phone) across the web
 - GBP optimization helps but is less directly impactful than for maps
 
+## BPS (Buyer Persuasion Score)
+
+BPS measures how persuasively the AI answers recommend, or discourage, the business, on a scale from -10 to +10. It is an AI-platform metric; pair it with SAIV, never with SoLV.
+
+- High SAIV, low BPS: the business is named often but described without conviction, or with caveats. Look at what the answers say about it and which sources they draw on.
+- Low SAIV, high BPS: when it is named, it is recommended strongly. The work is getting named more often.
+- A missing BPS can mean neutral or not determined; don't read it as negative.
+
 ## Competition SoLV, Max SoLV, Opportunity SoLV
 
-**Competition SoLV** counts unique competitors with ANY top-3 placement in the scan area. This measures market fragmentation:
-- Competition SoLV of 3-5: A few businesses dominate. Hard to break in, but once established, position is defensible.
-- Competition SoLV of 10-15: Moderately fragmented. Multiple businesses compete, with no single dominant player.
-- Competition SoLV of 20+: Highly fragmented. Many businesses share top-3 positions, often driven by proximity (different businesses rank near their own locations).
+These are concepts, not field names. In a maps scan report, `insights.solv_competitors` gives how many competitors hold any top-3 points (active) out of those considered (total), and `insights.osolv` gives the business's SoLV (yours) against the top competitor's (top). Opportunity is top minus yours.
+
+**Competition SoLV** counts unique competitors with ANY top-3 placement in the scan area. It measures market fragmentation, relative to the grid size and the market:
+- Few competitors holding the top 3: a handful dominate. Hard to break in, but once established, position is defensible.
+- Many competitors each holding some top-3 points: fragmented, often driven by proximity (different businesses rank near their own locations).
+- Judge "few" and "many" against the number of grid points and against other keywords in the same market, not a fixed count.
 
 **Max SoLV** is the ceiling. It represents what the best-performing business achieves. If Max SoLV is 35%, it means even the dominant player only holds top-3 in 35% of the grid — this is a fragmented market. If Max SoLV is 85%, one business dominates and the barrier to entry is high.
 
@@ -121,9 +136,11 @@ RQS combines rating distribution, owner response rate, and review recency into a
 - **Local Guide reviews:** Reviews from Google Local Guides may carry additional algorithmic weight.
 - **Photo reviews:** Reviews with photos are perceived as more authentic by both algorithms and consumers.
 
-## Guard Engagement Metrics
+## Guard and GBP Engagement Metrics
 
-These metrics are available only for OAuth-connected Guard locations.
+These come from Google for profiles connected through Google: in the Guard report, and day by day from `getLocalFalconGbpPerformanceMetrics`. They show customer actions, which rankings alone can't.
+
+**Impressions:** How often the profile was shown. Movement here alongside a SoLV change helps confirm the ranking change is real.
 
 **Directions:** Count of customer requests for driving directions via GBP. Strongest indicator of in-person visit intent. Baseline varies by business type and location — city-center businesses naturally get fewer direction requests because customers already know where they are.
 
@@ -139,7 +156,8 @@ The scan configuration directly affects metric interpretation:
 
 - **Tight radius (0.5-2 miles) with small grid (3x3, 5x5):** Good for dense urban storefronts. Metrics reflect immediate neighborhood competitiveness. SoLV values tend to be higher because the scan covers the business's natural proximity advantage zone.
 - **Wide radius (5-15+ miles) with large grid (9x9+):** Appropriate for SABs and rural businesses. Metrics reflect broader market dynamics. SoLV values tend to be lower because the scan includes grid points far from the business where proximity advantage fades.
-- **Comparing scans with different configurations is unreliable.** A SoLV of 60% on a 1-mile, 3x3 scan is not comparable to a SoLV of 20% on a 10-mile, 11x11 scan. Trend analysis requires identical scan settings.
+- **Comparing scans with different configurations is unreliable.** A SoLV of 60% on a 1-mile, 3x3 scan is not comparable to a SoLV of 20% on a 10-mile, 11x11 scan. Trend analysis requires identical scan settings: keyword, center, grid, radius, platform and active points. Campaigns sometimes change these mid-life, so check before reading a campaign's first runs against its last.
+- **Pin spacing.** Spacing between points = 2 x radius / (grid size - 1). A wide radius on a small grid leaves big gaps where rankings change unseen.
 
 **Grid density and granularity:** Larger grids (11x11, 13x13, 15x15) place more grid points in the scan area, providing finer geographic resolution. This can reveal micro-patterns (e.g., a single competitor dominating a 2-block radius) that smaller grids miss. However, the aggregate metrics (ARP, ATRP, SoLV) become more diluted with larger grids because more distant, low-ranking points pull the averages down. Keep this in mind when comparing reports with different grid sizes.
 

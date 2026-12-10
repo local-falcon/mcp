@@ -19,7 +19,7 @@ Complete reference for all metrics used in Local Falcon reports and analysis.
 - **Insight:** If ARP is much better than ATRP, you rank well where you appear but have coverage gaps
 
 ### SoLV (Share of Local Voice)
-- **Definition:** Percentage of pins in top 3 positions on Google Maps or Apple Maps
+- **Definition:** Percentage of active grid points in the top 3 positions on Google Maps or Apple Maps (points the user switched off are excluded)
 - **Range:** 0-100%
 - **Use Case:** Standard map pack analysis ONLY (not AI platforms)
 - **CRITICAL:** NEVER confuse with SAIV - this is maps-only
@@ -74,12 +74,23 @@ Complete reference for all metrics used in Local Falcon reports and analysis.
 
 ## AI Visibility Metrics
 
-### SAIV (Share of AI Visibility)
-- **Definition:** Percentage of AI results that mention the business
+### SAIV (Share of AI Voice)
+- **Definition:** At each grid point the AI's answer names a list of businesses. SAIV is the share of those lists that include the business.
+- **Denominator:** Only points where the AI named at least one business. A point where it named nobody, or where Google showed no AI Overview, is left out.
 - **Platforms:** ChatGPT, Google AI Overviews, Gemini, AI Mode
 - **Range:** 0-100%
 - **CRITICAL:** NEVER confuse with SoLV - this is AI-only, completely separate measurement
-- **Interpretation:** What % of times someone asks an AI about your category/area does it mention you?
+- **Interpretation:** When someone asks an AI about your category in your area and it recommends businesses, how often are you among them? SAIV can read high while the map shows not-found points, because points with no list don't count.
+
+### BPS (Buyer Persuasion Score)
+- **Definition:** How persuasively AI answers recommend, or discourage, the business
+- **Range:** -10 to +10
+- **Platforms:** AI platforms only
+- **Use Case:** Pair with SAIV. Named often but weakly is a different problem from not being named at all.
+- **Note:** A missing BPS can mean neutral or not determined; don't read it as negative.
+
+### ARP and ATRP on AI scans
+- **Definition:** Pseudo-ranks derived from the order businesses are named in each answer, not map positions
 
 ---
 
@@ -136,7 +147,7 @@ Complete reference for all metrics used in Local Falcon reports and analysis.
 
 ---
 
-## GBP Performance Metrics (via Falcon Guard with Google oAuth)
+## GBP Performance Metrics (Google-reported, for profiles connected through Google; in Falcon Guard reports and the GBP performance metrics tool)
 
 ### Impressions
 - **Definition:** Number of times your GBP was viewed

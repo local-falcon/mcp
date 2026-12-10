@@ -1,0 +1,60 @@
+{
+  "name": "app-69baa555a9e88191a108cf53834995c2",
+  "version": "1.1.0",
+  "description": "Local Falcon gives ChatGPT and Codex access to AI visibility and local search intelligence across Google Maps, Apple Maps, and supported AI search platforms. Analyze geo-grid rankings, AI search visibility, competitors, trends, and reviews; run scans using existing account credits; manage campaigns and Falcon Guard; and inspect or update connected Google Business Profiles. Interactive geo-grid reports turn ranking data into actionable geographic insights. The plugin uses an existing Local Falcon account and does not offer purchases, checkout, subscription changes, or recharge controls.",
+  "author": {
+    "name": "Local Falcon LLC"
+  },
+  "keywords": [
+    "ai visibility",
+    "ai search",
+    "local seo",
+    "local search",
+    "rank tracking",
+    "geo-grid",
+    "map rankings",
+    "track ai answers",
+    "ai visibility tracker",
+    "google maps",
+    "apple maps",
+    "google business profile",
+    "gbp",
+    "reply to reviews",
+    "competitor analysis",
+    "ai overviews",
+    "ai mode",
+    "chatgpt visibility",
+    "gemini visibility",
+    "multi-location",
+    "franchise",
+    "agency reporting",
+    "enterprise brands",
+    "small business",
+    "local falcon"
+  ],
+  "skills": "./skills",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Local Falcon",
+    "shortDescription": "AI visibility and local search",
+    "longDescription": "Local Falcon gives ChatGPT and Codex access to AI visibility and local search intelligence across Google Maps, Apple Maps, and supported AI search platforms. Analyze geo-grid rankings, AI search visibility, competitors, trends, and reviews; run scans using existing account credits; manage campaigns and Falcon Guard; and inspect or update connected Google Business Profiles. Interactive geo-grid reports turn ranking data into actionable geographic insights. The plugin uses an existing Local Falcon account and does not offer purchases, checkout, subscription changes, or recharge controls.",
+    "developerName": "Local Falcon LLC",
+    "category": "Business & Operations",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://www.localfalcon.com/",
+    "supportURL": "https://www.localfalcon.com/support-help/",
+    "privacyPolicyURL": "https://www.localfalcon.com/privacy-policy",
+    "termsOfServiceURL": "https://www.localfalcon.com/terms-of-use",
+    "defaultPrompt": [
+      "Show my most recent scan report and explain where I perform well and where I don't.",
+      "Audit my Google Business Profile and tell me what is missing or out of date so we can fix it here.",
+      "Compare my visibility and reviews with my top competitors."
+    ],
+    "composerIcon": "./skills/local-falcon/local-falcon-ai-logo.svg",
+    "logo": "./skills/local-falcon/local-falcon-ai-logo.svg"
+  }
+}

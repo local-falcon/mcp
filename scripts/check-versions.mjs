@@ -58,7 +58,7 @@ export function readVersions(root) {
     "package-lock.json": lock.version,
     'package-lock.json packages[""]': lock.packages?.[""]?.version,
     "manifest.json": read("manifest.json").version,
-    ".claude-plugin/plugin.json": read(".claude-plugin/plugin.json").version,
+    "plugins/local-falcon/.claude-plugin/plugin.json": read("plugins/local-falcon/.claude-plugin/plugin.json").version,
   };
 }
 

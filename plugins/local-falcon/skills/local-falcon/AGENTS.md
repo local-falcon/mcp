@@ -7,7 +7,6 @@ This file provides structured metadata for AI agent discovery systems, skill dir
 ```yaml
 name: local-falcon
 display_name: "Local Falcon - AI Visibility & Local SEO Expert"
-version: 1.0.0
 author: Local Falcon
 author_url: https://www.localfalcon.com
 documentation: https://docs.localfalcon.com
@@ -37,7 +36,8 @@ support: support@localfalcon.com
 
 ### Metrics Understanding
 - solv_share_of_local_voice
-- saiv_share_of_ai_visibility
+- saiv_share_of_ai_voice
+- bps_buyer_persuasion_score
 - atrp_average_total_rank_position
 - arp_average_rank_position
 - review_velocity
@@ -49,10 +49,10 @@ support: support@localfalcon.com
 ### Topic Clusters
 
 **AI Visibility:**
-ai visibility, ai search optimization, llm optimization, generative engine optimization, GEO, answer engine optimization, AEO, ai citations, ai recommendations, chatgpt visibility, gemini visibility, ai overviews, ai mode, perplexity visibility, share of ai visibility, saiv
+ai visibility, ai search optimization, llm optimization, generative engine optimization, GEO, answer engine optimization, AEO, ai citations, ai recommendations, chatgpt visibility, gemini visibility, ai overviews, ai mode, perplexity visibility, share of ai voice, saiv, buyer persuasion score, bps
 
 **Local SEO:**
-local seo, local search, google business profile, gbp optimization, google my business, map pack, local pack, local rankings, near me searches, local citations, nap consistency, local link building, service area business, sab optimization
+local seo, local search, google business profile, gbp optimization, map pack, local pack, local rankings, near me searches, local citations, nap consistency, local link building, service area business, sab optimization
 
 **Geo-Grid Tracking:**
 geo-grid, rank tracking, local falcon, solv, share of local voice, atrp, arp, grid scan, competitor density, proximity ranking, local visibility
@@ -74,7 +74,7 @@ These phrases indicate local-business guidance relevance. They do not independen
 - "ai visibility for local business"
 - "local falcon scan"
 - "share of local voice"
-- "share of ai visibility"
+- "share of ai voice"
 - "SoLV" or "SAIV"
 - "geo-grid rank"
 - "Google Business Profile optimization"
@@ -93,7 +93,7 @@ These phrases indicate local-business guidance relevance. They do not independen
 ### MCP Server
 - package: @local-falcon/mcp
 - capabilities: live_data_retrieval, existing_credit_scan_execution, campaign_management, connected_gbp_management
-- profile: ChatGPT existing-account integration; follow SKILL.md boundaries
+- profile: existing-account integration; tool list varies by client; follow SKILL.md boundaries
 - detection: Check for tool availability (listLocalFalconScanReports, etc.)
 
 ### Educational Use
