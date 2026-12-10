@@ -3,6 +3,7 @@ import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY } from 
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
 import { createGbpConfirmationGate, profileFieldWipe } from "./gbpConfirmation.js";
+import { replyOutcomeResult } from "./gbpResults.js";
 import { McpServer, ResourceTemplate, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import dotenv from "dotenv";
@@ -2224,6 +2225,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           reply: reply ?? undefined,
           replies: batch,
         });
+        // HTTP 200 and success:true even when replies were refused: read the counts.
+        return replyOutcomeResult(resp);
       } else {
         if (!placeId || !reviewId) {
           return { content: [{ type: "text", text: "placeId and reviewId are both required for action 'delete'." }] };
