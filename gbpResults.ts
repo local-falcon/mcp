@@ -66,3 +66,65 @@ export function replyOutcomeResult(resp: any): CallToolResult {
     content: [{ type: "text", text: `${lines.join("\n")}\n\n${JSON.stringify(resp, null, 2)}` }],
   };
 }
+
+const REVIEW_PAGE_MAX = 50;
+const MORE_REVIEWS =
+  "More are available: call again with this placeId alone and nextToken set to this next_token.";
+const PAGE_SIZE_NOTE = `A page holds at most ${REVIEW_PAGE_MAX} reviews per location; use nextToken for more.`;
+
+/** A location's entry with `note` placed straight after `next_token`, ahead of the review list. */
+function withNoteAfterToken(location: Record<string, unknown>, note: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(location)) {
+    out[key] = value;
+    if (key === "next_token") out.note = note;
+  }
+  return out;
+}
+
+/**
+ * Says, inside a reviews reply (`gbp/reviews`), when more pages exist.
+ *
+ * The reply is `data: { count, locations: [{ place_id, total_reviews,
+ * average_rating, count, next_token, reviews } | { place_id, error, message,
+ * reviews: [] }] }`. A page holds at most 50 reviews per location whatever
+ * `limit` asks for, and a `next_token` works only with a single Place ID. A
+ * caller that sees 50 reviews and no explanation takes them for all of them.
+ *
+ *  - Each location with a `next_token` gains a `note`. `total_reviews` is the
+ *    profile's total, not the total after a rating or unanswered filter, so the
+ *    note states it as the profile's total rather than as "N of M".
+ *  - A requested limit above 50 adds `data.page_size_note`.
+ *
+ * Returns a copy; the reply itself is returned when there is nothing to add.
+ */
+export function withReviewPaging<T>(resp: T, requestedLimit?: number): T {
+  const data = (resp as any)?.data;
+  if (!data || typeof data !== "object" || !Array.isArray(data.locations)) return resp;
+
+  let noted = false;
+  const locations = data.locations.map((location: any) => {
+    if (!location || typeof location !== "object" || Array.isArray(location) || !location.next_token) return location;
+    noted = true;
+    const shown = typeof location.count === "number"
+      ? location.count
+      : Array.isArray(location.reviews) ? location.reviews.length : undefined;
+    const sentences: string[] = [];
+    if (shown !== undefined) {
+      sentences.push(typeof location.total_reviews === "number"
+        ? `Showing ${shown} reviews on this page; the profile has ${location.total_reviews} in total.`
+        : `Showing ${shown} reviews on this page.`);
+    }
+    sentences.push(MORE_REVIEWS);
+    return withNoteAfterToken(location, sentences.join(" "));
+  });
+
+  const overPage = typeof requestedLimit === "number" && requestedLimit > REVIEW_PAGE_MAX;
+  if (!noted && !overPage) return resp;
+
+  const { locations: _locations, ...rest } = data;
+  return {
+    ...(resp as any),
+    data: { ...rest, ...(overPage ? { page_size_note: PAGE_SIZE_NOTE } : {}), locations },
+  };
+}

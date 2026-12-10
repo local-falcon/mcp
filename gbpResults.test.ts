@@ -22,7 +22,7 @@ mock.module("node-fetch", () => ({
 }));
 const { getServer } = await import("./server");
 const { runWithRequestSource } = await import("./requestSource");
-const { replyOutcomeResult } = await import("./gbpResults");
+const { replyOutcomeResult, withReviewPaging } = await import("./gbpResults");
 
 const active: Array<{ client: Client; server: ReturnType<typeof getServer> }> = [];
 
@@ -158,4 +158,87 @@ describe("review replies say which ones posted", () => {
       expect(requests).toHaveLength(1);
     });
   }
+});
+
+// gbp/reviews returns one page per location: at most 50 reviews, with a
+// next_token when more exist. total_reviews is the profile's total, not the
+// total after a rating or unanswered filter.
+const MORE = "More are available: call again with this placeId alone and nextToken set to this next_token.";
+const PAGE_SIZE_NOTE = "A page holds at most 50 reviews per location; use nextToken for more.";
+const review = (id: string) => ({ review_id: id, rating: 5, comment: "Great", reply: false });
+const fullPage = () => ({ place_id: PLACE, total_reviews: 312, average_rating: "4.600", count: 2, next_token: "token-abc", reviews: [review("r1"), review("r2")] });
+const lastPage = () => ({ place_id: "ChIJ-other-place", total_reviews: 2, average_rating: "5.000", count: 2, next_token: false, reviews: [review("r3"), review("r4")] });
+const failedLocation = () => ({ place_id: "ChIJ-third-place", error: "GBP_NOT_LINKED", message: "This location is not connected to a Google account.", reviews: [] });
+const reviewsResponse = (...locations: unknown[]) => ({ code: 200, success: true, message: false, data: { count: locations.length, locations } });
+
+describe("the reviews reply says when more pages exist", () => {
+  test("a location with a next_token gains a note with its count and the profile total", () => {
+    const resp = reviewsResponse(fullPage());
+    const out: any = withReviewPaging(resp);
+    expect(out.data.locations[0].note).toBe(`Showing 2 reviews on this page; the profile has 312 in total. ${MORE}`);
+    // Everything else is as it came, and the caller's object is not changed.
+    const { note: _note, ...rest } = out.data.locations[0];
+    expect(rest).toEqual(fullPage());
+    expect(out.data.count).toBe(1);
+    expect(out.data.page_size_note).toBeUndefined();
+    expect(resp).toEqual(reviewsResponse(fullPage()));
+  });
+
+  test("without a numeric total_reviews the note leaves the total out", () => {
+    const out: any = withReviewPaging(reviewsResponse({ ...fullPage(), total_reviews: false }));
+    expect(out.data.locations[0].note).toBe(`Showing 2 reviews on this page. ${MORE}`);
+  });
+
+  test("a location without a next_token, and one holding an error, are unchanged", () => {
+    const resp = reviewsResponse(lastPage(), failedLocation(), fullPage());
+    const out: any = withReviewPaging(resp);
+    expect(out.data.locations[0]).toEqual(lastPage());
+    expect(out.data.locations[1]).toEqual(failedLocation());
+    expect(out.data.locations[2].note).toContain("Showing 2 reviews on this page");
+    // Nothing to say: the same object comes back.
+    const quiet = reviewsResponse(lastPage(), failedLocation());
+    expect(withReviewPaging(quiet)).toBe(quiet);
+    expect(withReviewPaging(quiet, 50)).toBe(quiet);
+  });
+
+  test("a requested limit above 50 adds the page-size note; 50 does not", () => {
+    const over: any = withReviewPaging(reviewsResponse(lastPage()), 100);
+    expect(over.data.page_size_note).toBe(PAGE_SIZE_NOTE);
+    expect(over.data.locations[0]).toEqual(lastPage());
+    expect((withReviewPaging(reviewsResponse(lastPage()), 51) as any).data.page_size_note).toBe(PAGE_SIZE_NOTE);
+    expect((withReviewPaging(reviewsResponse(lastPage()), 50) as any).data.page_size_note).toBeUndefined();
+    expect((withReviewPaging(reviewsResponse(fullPage()), 50) as any).data.page_size_note).toBeUndefined();
+  });
+
+  test("a reply with no data.locations is returned unchanged", () => {
+    for (const resp of [{ success: true }, { success: true, data: {} }, { success: true, data: { locations: "x" } }, { success: true, data: [] }, null, "text"]) {
+      expect(withReviewPaging(resp as any, 100)).toBe(resp as any);
+    }
+  });
+
+  for (const profile of ["normal", "chatgpt"] as const) {
+    test(`through the tool on the ${profile} profile, limit 100 is still accepted and sent, and the reply carries both notes`, async () => {
+      responseBody = reviewsResponse(fullPage(), lastPage());
+      const client = await connect(profile);
+      const result: any = await client.callTool({ name: "listLocalFalconGbpReviews", arguments: { placeId: `${PLACE},ChIJ-other-place`, limit: 100 } });
+      expect(result.isError).toBeUndefined();
+      expect(requests).toHaveLength(1);
+      expect(requests[0].url).toContain("/gbp/reviews/");
+      expect(requests[0].fields.limit).toBe("100");
+      const body = JSON.parse(textOf(result));
+      expect(body.data.page_size_note).toBe(PAGE_SIZE_NOTE);
+      expect(body.data.locations[0].note).toBe(`Showing 2 reviews on this page; the profile has 312 in total. ${MORE}`);
+      expect(body.data.locations[0].next_token).toBe("token-abc");
+      expect(body.data.locations[1]).toEqual(lastPage());
+      expect(`${body.data.page_size_note} ${body.data.locations[0].note}`).not.toMatch(/plan|pricing|upgrade|purchase|checkout|recharge/i);
+    });
+  }
+
+  test("through the tool, a last page with no limit given is returned exactly as it came", async () => {
+    responseBody = reviewsResponse(lastPage());
+    const client = await connect("normal");
+    const result: any = await client.callTool({ name: "listLocalFalconGbpReviews", arguments: { placeId: "ChIJ-other-place" } });
+    expect(textOf(result)).toBe(JSON.stringify(responseBody, null, 2));
+    expect(requests[0].fields.limit).toBeUndefined();
+  });
 });

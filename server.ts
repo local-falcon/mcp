@@ -3,7 +3,7 @@ import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY } from 
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
 import { createGbpConfirmationGate, profileFieldWipe } from "./gbpConfirmation.js";
-import { replyOutcomeResult } from "./gbpResults.js";
+import { replyOutcomeResult, withReviewPaging } from "./gbpResults.js";
 import { McpServer, ResourceTemplate, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import dotenv from "dotenv";
@@ -1968,7 +1968,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       const apiKey = getApiKey(ctx);
       if (!apiKey) return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       const resp = await listGbpReviews(apiKey, placeId, handleNullOrUndefined(reviewId), limit ?? undefined, unanswered ?? undefined, handleNullOrUndefined(rating), handleNullOrUndefined(nextToken));
-      return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
+      // A page holds at most 50 reviews per location: say so when more exist.
+      return { content: [{ type: "text", text: JSON.stringify(withReviewPaging(resp, limit ?? undefined), null, 2) }] };
     }
   );
 
