@@ -29,15 +29,15 @@ mock.module("node-fetch", () => ({
 }));
 const { getServer } = await import("./server");
 const { runWithRequestSource } = await import("./requestSource");
-const { createGbpConfirmationGate, describeGbpOperation, profileFieldWipe, stableStringify, isRemoteTransport, CANCELLED_TEXT, DEFAULT_LOCAL_ELICIT_TIMEOUT_MS, DEFAULT_REMOTE_ELICIT_TIMEOUT_MS } = await import("./gbpConfirmation");
+const { createGbpConfirmationGate, resetConfirmationTokenState, describeGbpOperation, profileFieldWipe, stableStringify, isRemoteTransport, CANCELLED_TEXT, DEFAULT_LOCAL_ELICIT_TIMEOUT_MS, DEFAULT_REMOTE_ELICIT_TIMEOUT_MS } = await import("./gbpConfirmation");
 
 type ElicitHandler = (params: any) => ElicitResult | Promise<ElicitResult>;
 const active: Array<{ client: Client; server: ReturnType<typeof getServer> }> = [];
 
-async function connect(profile: "normal" | "chatgpt", elicitation?: { capability: object; handler: ElicitHandler }) {
+async function connect(profile: "normal" | "chatgpt", elicitation?: { capability: object; handler: ElicitHandler }, apiKey = "test-only") {
   // In-memory transports have no session ID; this is a fixture credential only.
   const server = runWithRequestSource({ value: profile === "chatgpt" ? "chatgpt" : "claude", tier: 4 },
-    () => getServer(new Map([[undefined as any, { apiKey: "test-only" }]])));
+    () => getServer(new Map([[undefined as any, { apiKey }]])));
   const client = new Client({ name: "gbp-confirm-test", version: "1" },
     elicitation ? { capabilities: { elicitation: elicitation.capability } } : {});
   if (elicitation) {
@@ -180,7 +180,7 @@ describe("clients that support form elicitation get a hard human gate", () => {
     const preview = payload(result);
     expect(preview).toMatchObject({ confirmation_required: true, changed: false, approval_prompt: "failed" });
     expect(preview.approval_prompt_note).toContain("Confirm with the user in the conversation");
-    expect(preview.confirmationToken).toMatch(/^[a-f0-9]{32}$/);
+    expect(preview.confirmationToken).toMatch(/^[A-Za-z0-9_-]{48}$/);
     expect(result.isError).toBeUndefined();
     await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { ...DELETE_POST, confirmationToken: preview.confirmationToken } });
     expect(requests).toHaveLength(1);
@@ -202,7 +202,7 @@ describe("clients that support form elicitation get a hard human gate", () => {
     const preview = payload(result);
     expect(preview).toMatchObject({ confirmation_required: true, changed: false, approval_prompt: "timed_out" });
     expect(preview.approval_prompt_note).toContain("did not answer it within");
-    expect(preview.confirmationToken).toMatch(/^[a-f0-9]{32}$/);
+    expect(preview.confirmationToken).toMatch(/^[A-Za-z0-9_-]{48}$/);
     expect(result.isError).toBeUndefined();
     expect(requests).toHaveLength(0);
     // The human's late "accept" resolves after the server has already cancelled
@@ -283,7 +283,7 @@ describe("clients without elicitation get a preview and an argument-bound token"
     expect(preview.summary).toContain("post-1");
     expect(preview.warning).toContain("cannot be recovered");
     expect(preview.details).toEqual({ placeId: PLACE, postId: "post-1" });
-    expect(preview.confirmationToken).toMatch(/^[a-f0-9]{32}$/);
+    expect(preview.confirmationToken).toMatch(/^[A-Za-z0-9_-]{48}$/);
     expect(preview.instructions).toContain("Never approve on the user's behalf");
     expect(preview.success).toBeUndefined();
     expect(first.isError).toBeUndefined();
@@ -298,7 +298,10 @@ describe("clients without elicitation get a preview and an argument-bound token"
     // Single use: the same token again is refused and re-previewed.
     const third = payload(await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { ...DELETE_POST, confirmationToken: preview.confirmationToken } }));
     expect(third.confirmation_required).toBe(true);
-    expect(third.previous_token).toBe("unknown");
+    expect(third.previous_token).toBe("used");
+    // The first call may have reached Google, so the note must not deny it.
+    expect(third.note).toContain("may have taken effect");
+    expect(third.note).not.toMatch(/nothing/i);
     expect(third.confirmationToken).not.toBe(preview.confirmationToken);
     expect(requests).toHaveLength(1);
   });
@@ -311,12 +314,44 @@ describe("clients without elicitation get a preview and an argument-bound token"
     expect(mismatch.previous_token).toBe("mismatch");
     expect(mismatch.details.postId).toBe("post-2");
     expect(requests).toHaveLength(0);
-    // The consumed token is gone even for the original arguments.
-    const reused = payload(await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { ...DELETE_POST, confirmationToken: preview.confirmationToken } }));
-    expect(reused.previous_token).toBe("unknown");
+    expect(mismatch.note).toContain("This call changed nothing");
     await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { ...altered, confirmationToken: mismatch.confirmationToken } });
     expect(requests).toHaveLength(1);
     expect(requests[0].fields.post_id).toBe("post-2");
+    // The refusal did not use up the first token: it still approves what it was issued for.
+    await client.callTool({ name: "manageLocalFalconGbpPosts", arguments: { ...DELETE_POST, confirmationToken: preview.confirmationToken } });
+    expect(requests).toHaveLength(2);
+    expect(requests[1].fields.post_id).toBe("post-1");
+  });
+
+  // Clients reconnect between the preview and the approval, so the approving
+  // call often arrives on a session that never saw the preview.
+  describe("approval from another session", () => {
+    const services = Array.from({ length: 52 }, (_, i) => ({ name: `Service ${i}`, description: `Description of service ${i}` }));
+    const REPLACE = { name: "manageLocalFalconGbpServices", arguments: { action: "replace", placeId: PLACE, services } };
+    const approve = (confirmationToken: string) => ({ ...REPLACE, arguments: { ...REPLACE.arguments, confirmationToken } });
+
+    test("the same account's token replaces all 52 services, once", async () => {
+      const preview = payload(await (await connect("normal")).callTool(REPLACE));
+      expect(requests).toHaveLength(0);
+      const second: any = await (await connect("normal")).callTool(approve(preview.confirmationToken));
+      expect(payload(second)).toEqual({ success: true });
+      expect(requests).toHaveLength(1);
+      expect(requests[0].fields.confirm).toBe("REPLACE_SERVICES");
+      expect(requests[0].fields["services[51][name]"]).toBe("Service 51");
+      expect(requests[0].fields["services[51][description]"]).toBe("Description of service 51");
+
+      const again = payload(await (await connect("normal")).callTool(approve(preview.confirmationToken)));
+      expect(again.previous_token).toBe("used");
+      expect(requests).toHaveLength(1);
+    });
+
+    test("another account's token is refused", async () => {
+      const preview = payload(await (await connect("normal")).callTool(REPLACE));
+      const other = payload(await (await connect("normal", undefined, "other-account")).callTool(approve(preview.confirmationToken)));
+      expect(other.previous_token).toBe("unknown");
+      expect(requests).toHaveLength(0);
+    });
   });
 
   test("null, empty and omitted optional arguments hash identically", async () => {
@@ -436,7 +471,7 @@ describe("gate internals", () => {
     } as unknown as GateServer;
   }
   const request = (extra: Record<string, unknown> = {}) => ({
-    tool: "manageLocalFalconGbpPosts", operation: "DELETE_POST" as GbpConfirmOperation, args: { ...DELETE_POST, ...extra },
+    tool: "manageLocalFalconGbpPosts", operation: "DELETE_POST" as GbpConfirmOperation, args: { ...DELETE_POST, ...extra }, apiKey: "test-only",
   });
   const tokenOf = (outcome: any) => JSON.parse(outcome.result.content[0].text).confirmationToken as string;
   const reasonOf = (outcome: any) => JSON.parse(outcome.result.content[0].text).previous_token as string;
@@ -453,16 +488,56 @@ describe("gate internals", () => {
     expect(fresh.approved).toBe(true);
   });
 
-  test("the store is bounded and evicts the oldest token first", async () => {
-    const gate = createGbpConfirmationGate(fakeServer(undefined), { maxTokens: 3 });
-    const tokens: string[] = [];
-    for (const postId of ["p1", "p2", "p3", "p4"]) tokens.push(tokenOf(await gate.confirm(request({ postId }))));
-    const evicted = await gate.confirm(request({ postId: "p1", confirmationToken: tokens[0] }));
-    expect(evicted.approved).toBe(false);
-    expect(reasonOf(evicted)).toBe("unknown");
-    // The eviction test itself minted a replacement for p1, which evicted p2; p3 and p4 survive.
-    expect((await gate.confirm(request({ postId: "p4", confirmationToken: tokens[3] }))).approved).toBe(true);
-    expect((await gate.confirm(request({ postId: "p3", confirmationToken: tokens[2] }))).approved).toBe(true);
+  test("any altered byte of a token is refused, and so is a malformed one", async () => {
+    const gate = createGbpConfirmationGate(fakeServer(undefined));
+    const token = tokenOf(await gate.confirm(request()));
+    const raw = Buffer.from(token, "base64url");
+    expect(raw).toHaveLength(36);
+    for (let i = 0; i < raw.length; i++) {
+      const altered = Buffer.from(raw);
+      altered[i] ^= 1;
+      const outcome = await gate.confirm(request({ confirmationToken: altered.toString("base64url") }));
+      expect(outcome.approved, `byte ${i}`).toBe(false);
+      // The last 16 bytes sign the arguments, the rest the token itself.
+      expect(reasonOf(outcome), `byte ${i}`).toBe(i < 20 ? "unknown" : "mismatch");
+    }
+    for (const malformed of ["deadbeef", token.slice(1), `${token}A`, `${token.slice(0, 47)}=`]) {
+      expect(reasonOf(await gate.confirm(request({ confirmationToken: malformed })))).toBe("unknown");
+    }
+    expect((await gate.confirm(request({ confirmationToken: token }))).approved).toBe(true);
+  });
+
+  test("a token is bound to its operation", async () => {
+    const gate = createGbpConfirmationGate(fakeServer(undefined));
+    const token = tokenOf(await gate.confirm(request()));
+    const other = await gate.confirm({ ...request({ confirmationToken: token }), operation: "DELETE_MEDIA" });
+    expect(reasonOf(other)).toBe("mismatch");
+  });
+
+  test("two simultaneous approvals with one token release one call", async () => {
+    const gate = createGbpConfirmationGate(fakeServer(undefined));
+    const token = tokenOf(await gate.confirm(request()));
+    const outcomes = await Promise.all([1, 2].map(() => gate.confirm(request({ confirmationToken: token }))));
+    expect(outcomes.filter((outcome) => outcome.approved)).toHaveLength(1);
+  });
+
+  test("a token survives a restart only under a stable secret", async () => {
+    const before = process.env.OAUTH_REFRESH_TOKEN_SECRET;
+    const redeemAfterRestart = async () => {
+      const token = tokenOf(await createGbpConfirmationGate(fakeServer(undefined)).confirm(request()));
+      resetConfirmationTokenState();
+      return createGbpConfirmationGate(fakeServer(undefined)).confirm(request({ confirmationToken: token }));
+    };
+    try {
+      process.env.OAUTH_REFRESH_TOKEN_SECRET = "a-stable-secret-for-this-test-only";
+      expect((await redeemAfterRestart()).approved).toBe(true);
+      delete process.env.OAUTH_REFRESH_TOKEN_SECRET;
+      expect(reasonOf(await redeemAfterRestart())).toBe("unknown");
+    } finally {
+      if (before === undefined) delete process.env.OAUTH_REFRESH_TOKEN_SECRET;
+      else process.env.OAUTH_REFRESH_TOKEN_SECRET = before;
+      resetConfirmationTokenState();
+    }
   });
 
   test("a pre-aborted request is cancelled without prompting or minting", async () => {

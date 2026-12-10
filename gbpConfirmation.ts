@@ -32,9 +32,11 @@ import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/
 //      a dialog get a preview describing the exact operation plus a
 //      server-minted confirmationToken bound to a hash of the arguments. The
 //      tool must be called again with identical arguments and the token. Tokens
-//      are single-use, expire after DEFAULT_TOKEN_TTL_MS, and live in a small
-//      per-session map, so a stale or altered request can never be approved
-//      "half-specified".
+//      are signed, bound to the account's API key, single-use, and expire after
+//      DEFAULT_TOKEN_TTL_MS, so a stale or altered request can never be approved
+//      "half-specified". They are not tied to the MCP session: clients routinely
+//      reconnect between the preview and the approval, and a per-session token
+//      store refused every such approval.
 //
 // Path 1 falls back to path 2 when the dialog goes unanswered for the elicit
 // timeout, or the request fails. Advertising elicitation does not guarantee the
@@ -81,8 +83,6 @@ export interface GateOptions {
   tokenTtlMs?: number;
   /** Fixed dialog timeout; otherwise GBP_CONFIRM_TIMEOUT_MS, else the per-transport default. */
   elicitTimeoutMs?: number;
-  maxTokens?: number;
-  mintToken?: () => string;
 }
 
 export interface GateRequest {
@@ -90,6 +90,8 @@ export interface GateRequest {
   operation: GbpConfirmOperation;
   /** The full parsed tool arguments, including any confirmationToken. */
   args: Record<string, unknown>;
+  /** The account's API key, which the token is bound to. Never logged. */
+  apiKey: string;
   signal?: AbortSignal;
 }
 
@@ -100,27 +102,21 @@ export const DEFAULT_TOKEN_TTL_MS = 10 * 60_000;
 export const DEFAULT_REMOTE_ELICIT_TIMEOUT_MS = 10_000;
 /** STDIO and in-process: delivery is guaranteed, so leave time to read and click. */
 export const DEFAULT_LOCAL_ELICIT_TIMEOUT_MS = 45_000;
-export const MAX_PENDING_TOKENS = 20;
 
 export const CANCELLED_TEXT =
   "Cancelled by the user. Nothing was changed on the Google Business Profile. Do not retry unless the user asks again.";
 export const PREVIEW_INSTRUCTIONS =
   "Show the summary and warning to the user and wait for their explicit approval. Only after the user approves, call this tool again with exactly the same arguments plus this confirmationToken. Never approve on the user's behalf. If the user declines, do not call again.";
 
-type TokenRejection = "unknown" | "expired" | "mismatch";
+type TokenRejection = "unknown" | "expired" | "mismatch" | "used";
 type PromptFallback = "timed_out" | "failed";
 
 const REJECTION_NOTE: Record<TokenRejection, string> = {
-  unknown: "not recognised (already used, or issued to a different session)",
-  expired: "expired",
-  mismatch: "issued for different arguments",
+  unknown: "not recognised (invalid, or issued by another server or account). A new token was issued. This call changed nothing.",
+  expired: "expired. A new token was issued. This call changed nothing.",
+  mismatch: "issued for different arguments. A new token was issued. This call changed nothing.",
+  used: "already used. The earlier approved call may have taken effect: check the profile before trying again. A new token was issued.",
 };
-
-interface PendingToken {
-  hash: string;
-  operation: GbpConfirmOperation;
-  expiresAt: number;
-}
 
 export interface OperationDescription {
   summary: string;
@@ -334,40 +330,93 @@ function log(message: string): void {
   console.error(`[gbp-confirm] ${message}`);
 }
 
+// ── Confirmation tokens ─────────────────────────────────────────────────────
+//
+// A token carries its own proof, so any session on the account can redeem it:
+//
+//   expiry (4 bytes, seconds) | nonce (8) | issuer MAC (8) | arguments MAC (16)
+//
+// The issuer MAC covers the expiry, nonce and API key; the arguments MAC also
+// covers the operation and its arguments. Two MACs let a genuine token sent with
+// altered arguments be reported as that, rather than as unrecognised.
+//
+// Redeemed nonces are remembered for this process only. After a restart, or on
+// another instance, a token could be redeemed again before it expires, but only
+// by the same account for the identical operation the user approved.
+
+const HEAD_BYTES = 12;
+const ISSUER_MAC_BYTES = 8;
+const ARGS_MAC_BYTES = 16;
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{48}$/; // 36 bytes, base64url
+const MAX_REDEEMED = 50_000;
+
+/** nonce → expiry, ms. Shared by every session in the process. */
+const redeemed = new Map<string, number>();
+let ephemeralKey: Buffer | undefined;
+
+function signingKey(): Buffer {
+  // The refresh-token secret under its own HKDF label. Read per call because
+  // index.ts loads .env.local after its imports have run.
+  const secret = process.env.OAUTH_REFRESH_TOKEN_SECRET?.trim();
+  if (secret) return Buffer.from(crypto.hkdfSync("sha256", secret, "lf-mcp", "gbp-confirm v1", 32));
+  return (ephemeralKey ??= crypto.randomBytes(32));
+}
+
+/** Test hook: forget everything a process restart would. */
+export function resetConfirmationTokenState(): void {
+  redeemed.clear();
+  ephemeralKey = undefined;
+}
+
+function tokenMac(label: string, head: Buffer, apiKey: string, hash: string, bytes: number): Buffer {
+  return crypto.createHmac("sha256", signingKey())
+    .update(`${label}|${head.toString("hex")}|${sha256(apiKey)}|${hash}`)
+    .digest()
+    .subarray(0, bytes);
+}
+
+function mintToken(hash: string, apiKey: string, expiresAt: number): string {
+  const head = Buffer.alloc(HEAD_BYTES);
+  head.writeUInt32BE(Math.ceil(expiresAt / 1000), 0);
+  crypto.randomFillSync(head, 4);
+  return Buffer.concat([
+    head,
+    tokenMac("issuer", head, apiKey, "", ISSUER_MAC_BYTES),
+    tokenMac("args", head, apiKey, hash, ARGS_MAC_BYTES),
+  ]).toString("base64url");
+}
+
+/** Redeems a token. Returns why it was refused, or undefined when accepted. Only acceptance uses it up. */
+function redeemToken(token: string, hash: string, apiKey: string, current: number): TokenRejection | undefined {
+  if (!TOKEN_PATTERN.test(token)) return "unknown";
+  const raw = Buffer.from(token, "base64url");
+  const head = raw.subarray(0, HEAD_BYTES);
+  const issuerMac = raw.subarray(HEAD_BYTES, HEAD_BYTES + ISSUER_MAC_BYTES);
+  const argsMac = raw.subarray(HEAD_BYTES + ISSUER_MAC_BYTES);
+  if (!crypto.timingSafeEqual(issuerMac, tokenMac("issuer", head, apiKey, "", ISSUER_MAC_BYTES))) return "unknown";
+  const expiresAt = head.readUInt32BE(0) * 1000;
+  if (expiresAt <= current) return "expired";
+  const nonce = head.toString("hex");
+  if (redeemed.has(nonce)) return "used";
+  if (!crypto.timingSafeEqual(argsMac, tokenMac("args", head, apiKey, hash, ARGS_MAC_BYTES))) return "mismatch";
+
+  for (const [seen, expiry] of redeemed) if (expiry <= current) redeemed.delete(seen);
+  while (redeemed.size >= MAX_REDEEMED) redeemed.delete(redeemed.keys().next().value!);
+  redeemed.set(nonce, expiresAt);
+  return undefined;
+}
+
 // ── Gate ────────────────────────────────────────────────────────────────────
 
 export function createGbpConfirmationGate(gateServer: GateServer, options: GateOptions = {}) {
   const now = options.now ?? Date.now;
   const tokenTtlMs = options.tokenTtlMs ?? DEFAULT_TOKEN_TTL_MS;
-  const maxTokens = options.maxTokens ?? MAX_PENDING_TOKENS;
-  const mintToken = options.mintToken ?? (() => crypto.randomBytes(16).toString("hex"));
-  // Insertion-ordered, so the first key is always the oldest entry.
-  const pending = new Map<string, PendingToken>();
 
   function resolveElicitTimeout(): number {
     if (options.elicitTimeoutMs !== undefined) return options.elicitTimeoutMs;
     const raw = Number(process.env.GBP_CONFIRM_TIMEOUT_MS);
     if (Number.isFinite(raw) && raw > 0) return raw;
     return isRemoteTransport(gateServer.server.transport) ? DEFAULT_REMOTE_ELICIT_TIMEOUT_MS : DEFAULT_LOCAL_ELICIT_TIMEOUT_MS;
-  }
-
-  function pruneExpired(): void {
-    const current = now();
-    for (const [token, entry] of pending) {
-      if (entry.expiresAt <= current) pending.delete(token);
-    }
-  }
-
-  function mint(hash: string, operation: GbpConfirmOperation): string {
-    pruneExpired();
-    while (pending.size >= maxTokens) {
-      const oldest = pending.keys().next().value;
-      if (oldest === undefined) break;
-      pending.delete(oldest);
-    }
-    const token = mintToken();
-    pending.set(token, { hash, operation, expiresAt: now() + tokenTtlMs });
-    return token;
   }
 
   function clientSupportsFormElicitation(): boolean {
@@ -401,7 +450,7 @@ export function createGbpConfirmationGate(gateServer: GateServer, options: GateO
     };
     if (rejected) {
       payload.previous_token = rejected;
-      payload.note = `The supplied confirmationToken was ${REJECTION_NOTE[rejected]}; a new token was issued. Nothing was changed.`;
+      payload.note = `The supplied confirmationToken was ${REJECTION_NOTE[rejected]}`;
     }
     if (fallback) {
       payload.approval_prompt = fallback.reason;
@@ -419,15 +468,11 @@ export function createGbpConfirmationGate(gateServer: GateServer, options: GateO
     const hash = sha256(stableStringify({ tool: req.tool, operation: req.operation, args: rest }));
 
     // A supplied token is checked first so a legitimate second call on the
-    // token path never waits on a dialog. It is consumed whatever the outcome.
+    // token path never waits on a dialog.
     let rejected: TokenRejection | undefined;
     if (token) {
-      const entry = pending.get(token);
-      pending.delete(token);
-      if (!entry) rejected = "unknown";
-      else if (entry.expiresAt <= now()) rejected = "expired";
-      else if (entry.hash !== hash) rejected = "mismatch";
-      else {
+      rejected = redeemToken(token, hash, req.apiKey, now());
+      if (!rejected) {
         log(`${label}: confirmationToken accepted`);
         return { approved: true };
       }
@@ -482,7 +527,7 @@ export function createGbpConfirmationGate(gateServer: GateServer, options: GateO
     }
 
     log(`${label}: preview issued with a confirmation token`);
-    return preview(req, description, mint(hash, req.operation), rejected, fallback);
+    return preview(req, description, mintToken(hash, req.apiKey, now() + tokenTtlMs), rejected, fallback);
   }
 
   return { confirm };
