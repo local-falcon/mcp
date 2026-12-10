@@ -85,7 +85,9 @@ describe("resolved source profile and actual MCP discovery", () => {
     const search = safe.find(t => t.name === "searchForLocalFalconBusinessLocation")!;
     expect(search.description).toMatch(/2 existing Local Falcon credits/i);
     expect(search.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true, destructiveHint: true });
-    const guidance = JSON.stringify({ server: chatgpt.getServerVersion(), tools: safe });
+    // Everything the ChatGPT profile is sent before a tool is called: server details, instructions and tool list.
+    expect(chatgpt.getInstructions()).toBeTruthy();
+    const guidance = JSON.stringify({ server: chatgpt.getServerVersion(), instructions: chatgpt.getInstructions(), tools: safe });
     for (const name of excluded) expect(guidance).not.toContain(name);
     expect(guidance).not.toMatch(/\$19\/location|\$1\/month|Purchase more credits|Enable Auto Recharge/i);
   });

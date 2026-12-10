@@ -268,6 +268,35 @@ describe("POST /register redirect_uri policy", () => {
     // Pre-existing behaviour: nothing to validate, so nothing to refuse.
     expect(classify([])).toBe("accept");
   });
+
+  test("the registration response names a logo that exists, and keeps its shape", async () => {
+    const { SessionManager, createUnifiedServer } = await import("./index");
+    const { REGISTRATION_LOGO_URI } = await import("./serverInfo");
+    const manager = new SessionManager();
+    const listener = createUnifiedServer(manager, ["http"]).listen(0, "127.0.0.1");
+    await new Promise<void>(resolve => listener.once("listening", resolve));
+    try {
+      const response = await fetch(`http://127.0.0.1:${(listener.address() as any).port}/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_name: "Registration Test", redirect_uris: ["http://127.0.0.1:33418/cb"] }),
+      });
+      expect(response.status).toBe(201);
+      const body = await response.json() as Record<string, unknown>;
+      expect(body.logo_uri).toBe(REGISTRATION_LOGO_URI);
+      expect(REGISTRATION_LOGO_URI).toMatch(/^https:\/\/www\.localfalcon\.com\//);
+      expect(Object.keys(body).sort()).toEqual([
+        "client_id", "client_id_issued_at", "client_name", "grant_types", "logo_uri", "redirect_uris", "response_types", "token_endpoint_auth_method",
+      ]);
+      expect(body.client_name).toBe("Registration Test");
+      expect(body.redirect_uris).toEqual(["http://127.0.0.1:33418/cb"]);
+      expect(body).not.toHaveProperty("client_secret");
+    } finally {
+      await manager.cleanup();
+      listener.closeAllConnections();
+      await new Promise<void>(resolve => listener.close(() => resolve()));
+    }
+  });
 });
 
 // ── Refresh tokens ───────────────────────────────────────────────────────────
