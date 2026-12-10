@@ -622,7 +622,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
   - \`insights.osolv.{yours, top}\` — your SoLV vs the top competitor's SoLV (opportunity-gap signal)
   - \`insights.solv_distance.{yours, average}\` — distance metric around top-3 rankings
   - Per-place metadata includes rating, reviews, phone, url, categories, store_code
-- AI scans (\`platform: chatgpt\`, \`gemini\`, \`aimode\`, \`gaio\`, \`grok\`) return top-level \`saiv\` instead of \`solv\`, a \`sources\` array (AI-platform citations), \`ai_place_id\`, and \`bps\`. No \`insights\` object on AI. Per-place metadata is leaner (no rating/reviews/phone).
+- AI scans (\`platform: chatgpt\`, \`gemini\`, \`aimode\`, \`gaio\`, \`grok\`) return top-level \`saiv\` instead of \`solv\`, a \`sources\` array (AI-platform citations), \`ai_place_id\`, and \`bps\` (Buyer Persuasion Score, from -10 to +10; it can be missing when the score is neutral or was not determined). No \`insights\` object on AI. Per-place metadata is leaner (no rating/reviews/phone).
 - \`unique_competitors\` is universal on both platform groups.
 - \`rankings\` keys mirror the top-level metric: \`by_solv\` on Maps, \`by_saiv\` on AI; \`by_arp\` and \`by_atrp\` on both.
 
@@ -630,7 +630,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
 \`report_key,date,place_id,platform,keyword,location,lat,lng,grid_size,radius,measurement,arp,atrp,solv,found_in,unique_competitors,insights.solv_competitors.total,insights.solv_competitors.active,ai_analysis.summary,image,heatmap\`
 
 **Recommended fieldmask for AI analysis:**
-\`report_key,date,place_id,ai_place_id,platform,keyword,location,arp,atrp,saiv,found_in,unique_competitors,sources,ai_analysis.summary,image,heatmap\`
+\`report_key,date,place_id,ai_place_id,platform,keyword,location,arp,atrp,saiv,bps,found_in,unique_competitors,sources,ai_analysis.summary,image,heatmap\`
 
 **About \`ai_analysis\`:** this is a STRUCTURED OBJECT, not an HTML string. Shape: \`{summary, problem: {major[], minor[]}, success: {major[], minor[]}, vulnerable[], competitors, citations[]}\`. The \`summary\` field is a string (HTML-bearing). If you only need the narrative, fieldmask \`ai_analysis.summary\`; if you need the structured breakdown, fieldmask the whole \`ai_analysis\` object.
 
@@ -672,7 +672,7 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
   // Get list of Saved Locations
   registerTool(
     "listAllLocalFalconLocations",
-    "Lists all business locations already configured in the Local Falcon account. Check here BEFORE searching for a business - if the business is already in the account, you'll get the Place ID instantly without needing to search Google. Saves time and ensures consistency with previous scans. Returns 10 locations per page by default; set limit (up to 100) for larger pages and pass the returned next_token as nextToken for the next page.",
+    "Lists the business locations saved in this Local Falcon account, with their Place IDs. Start here whenever you need a business's Place ID or want to know which businesses the account has: it is instant and uses no credits. Filter by name, address, Place ID or store code with query, and use gbpLinked to list only the locations connected to Google Business Profile. Returns 10 locations per page by default; set limit (up to 100) for larger pages and pass the returned next_token as nextToken for the next page.",
     {
       query: z.string().optional().describe("Search query. Matches against location name, address, Place ID, or store code."),
       gbpLinked: z.boolean().optional().describe("Only return locations connected to a Google Business Profile. Use this to find place_ids that work with the Google Business Profile tools."),
@@ -714,14 +714,14 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
   // Search Google for Place ID - OnDemand Endpoint
   registerTool(
     "getLocalFalconGoogleBusinessLocations",
-    "Searches Google for business listings to find Place IDs needed for runLocalFalconScan. ONLY use this if: 1) Place ID not found in previous scan reports, AND 2) Business not found in listAllLocalFalconLocations. This is the last resort for finding a Place ID. Returns multiple potential matches - verify you have the correct business before scanning. For accounts without On-Demand API access this automatically uses the standard business search, which costs 2 Local Falcon credits.",
+    "Searches Google's public business listings to find the Place ID of a business that is NOT yet saved in this account. It does not list the account's own locations or its connected Google Business Profiles: use listAllLocalFalconLocations for those. Use it only after checking listAllLocalFalconLocations and previous scan reports. Returns several possible matches; confirm the right business before scanning. For accounts without On-Demand API access this automatically uses the standard business search, which costs 2 Local Falcon credits.",
     {
       nextToken: z.string().optional().describe("Pagination token for additional results."),
       query: z.string().describe("The query to search for."),
       near: z.string().optional().describe("Narrow results by location. City, state, country, etc."),
       fieldmask: z.string().optional().describe("Comma-separated list of fields to return. Dot notation for nested paths (e.g., 'location.name'). The `.*.` wildcard works on arrays (e.g., 'scans.*.arp' on trend/campaign reports, where scans is an array) AND on dicts of objects (e.g., 'places.*.solv' on scan reports, where places is keyed by place_id with object values). For dicts of scalars like 'rankings.by_arp' (where values are numbers/strings keyed by place_id, not objects), request the whole dict by path alone — `.*.X` returns nothing because scalars can't be descended into. Omit to return all fields. STRONGLY recommended on every call: default responses can exceed 100KB."),
     },
-    { title: "Search Google Business Listings", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    { title: "Find a Business on Google (Not Saved Yet)", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     async ({ nextToken, query, near, fieldmask }, ctx) => {
       const apiKey = getApiKey(ctx);
       if (!apiKey) {
@@ -1510,13 +1510,13 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
   // Search for Business Location on Google or Apple
   registerTool(
     "searchForLocalFalconBusinessLocation",
-    "Searches for business locations on the specified platform. Returns a list of locations that match the search term. Costs exactly 2 existing Local Falcon credits per successful search. Make search settings and existing-credit use clear before execution. Obtain confirmation only if the user has not already explicitly approved this search and settings; do not require a redundant second confirmation.",
+    "Searches Google Maps or Apple Maps for a business that is not yet saved in this account. Check listAllLocalFalconLocations first: businesses already saved are left out of these results, and finding them there uses no credits. Returns a list of locations that match the search term. Costs exactly 2 existing Local Falcon credits per successful search. Make search settings and existing-credit use clear before execution. Obtain confirmation only if the user has not already explicitly approved this search and settings; do not require a redundant second confirmation.",
     {
       term: z.string().describe("The business location name to search for"),
       platform: z.enum(['google', 'apple']).default('google').describe("The platform to search against"),
       proximity: z.string().optional().describe("Optional proximity filter (e.g., city, state, country)").default(""),
     },
-    { title: "Search Business Locations", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    { title: "Search Google or Apple Maps for a Business", readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     async ({ term, platform, proximity }, ctx) => {
       const apiKey = getApiKey(ctx);
       if (!apiKey) {
@@ -1958,7 +1958,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
     {
       placeId: z.string().describe(GBP_PLACE_ID + " Up to 10 comma-separated Place IDs may be supplied."),
       reviewId: z.string().nullish().describe("Retrieve a single review by ID. When supplied, all other filters and pagination are ignored."),
-      limit: z.number().int().min(1).max(100).nullish().describe("Reviews to retrieve per location."),
+      limit: z.number().int().min(1).max(100).nullish().describe("Page size: reviews to return per location in this call, 1 to 50 (default 20). This is not a limit on how many reviews can be read: when more exist, the reply includes next_token; pass it as nextToken for the next page. A value above 50 returns 50."),
       unanswered: z.boolean().nullish().describe("Only return reviews that do not yet have a reply."),
       rating: z.string().nullish().describe("Comma-separated star ratings to include, 1-5. For example '1,2' returns only one and two star reviews."),
       nextToken: z.string().nullish().describe("Page token from a previous response."),
@@ -2101,7 +2101,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       placeId: z.string().describe(GBP_PLACE_ID),
       postId: z.string().nullish().describe("The post to act on. Required for 'update' and 'delete'."),
       summary: z.string().max(1500).nullish().describe("Post text, up to 1500 characters."),
-      topicType: z.enum(["STANDARD", "EVENT", "OFFER", "ALERT"]).nullish().describe("Post type, 'create' only. Defaults to STANDARD. EVENT requires event; OFFER requires offer."),
+      topicType: z.enum(["STANDARD", "EVENT", "OFFER", "ALERT"]).nullish().describe("Post type, 'create' only. Defaults to STANDARD. EVENT requires event; OFFER requires both event and offer."),
       callToAction: z.object({
         action_type: z.string().describe("Button type, e.g. BOOK, ORDER, LEARN_MORE, SIGN_UP, CALL."),
         url: z.string().nullish().describe("Destination URL. Not used for CALL."),
@@ -2110,8 +2110,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         media_format: z.enum(["PHOTO", "VIDEO"]).describe("Media type."),
         source_url: z.string().describe("Public URL Google can fetch the file from."),
       })).nullish().describe("Media items. On 'update' this replaces every existing media item on the post."),
-      event: z.record(z.any()).nullish().describe("Event details (title and schedule). Required when topicType is EVENT."),
-      offer: z.record(z.any()).nullish().describe("Offer details (coupon code, terms, redeem URL). Required when topicType is OFFER."),
+      event: z.record(z.any()).nullish().describe("Event details. Required when topicType is EVENT or OFFER. Fields: title (required), start_date and end_date (required, YYYY-MM-DD), start_time and end_time (optional, HH:MM)."),
+      offer: z.record(z.any()).nullish().describe("Offer details. Required when topicType is OFFER, together with event. Give at least one of coupon_code, redeem_online_url, terms_conditions."),
       language: z.string().nullish().describe("Language code, 'create' only. Defaults to 'en'."),
       replace: z.string().nullish().describe("Comma-separated field names to write wholesale rather than merge, 'update' only."),
       confirmationToken: GBP_CONFIRMATION_TOKEN,
