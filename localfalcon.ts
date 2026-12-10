@@ -2755,6 +2755,42 @@ export async function getLocalFalconKnowledgeBaseArticle(
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// Connecting a Google account (v2 /google-connect/)
+// ════════════════════════════════════════════════════════════════════════════
+
+const CONNECT_LINK_TIMEOUT_MS = 5000;
+
+/**
+ * Asks Local Falcon for a short-lived link that connects another Google account
+ * to this account, with the list of Google accounts already connected.
+ *
+ * The reply is extra data on answers that are complete without it (see
+ * googleConnect.ts), so this is one attempt with a short timeout and no
+ * withRetry: a slow or failing link must never hold up or fail the answer it
+ * rides on. Every failure throws; googleConnectBlock turns a throw into "no
+ * link".
+ *
+ * Not under /v2/gbp/ and not sent through gbpRequest: calls there count toward
+ * an account's Business Profile limits, and asking for a link must not.
+ */
+export async function fetchLocalFalconGbpConnectLink(apiKey: string): Promise<any> {
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
+
+  const res = await fetchWithTimeout(
+    `${API_BASE_V2}/google-connect/`,
+    { method: "POST", body: new FormData(), headers: buildHeaders(apiKey, true) },
+    CONNECT_LINK_TIMEOUT_MS
+  );
+
+  if (!res.ok) {
+    const errorText = await res.text();
+    throw parseApiError(res.status, errorText);
+  }
+
+  return await safeParseJson(res);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // Feedback (v2 /feedback/*)
 // ════════════════════════════════════════════════════════════════════════════
 

@@ -1,5 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isConnectUrl } from "./googleConnect.js";
 
 export type McpProfile = "normal" | "chatgpt";
 // Per-invocation context lets the API parser handle errors before existing
@@ -73,23 +74,37 @@ const GBP_NOT_CONNECTED = "This business isn't connected for live Google Busines
 const GBP_IMPORTING = "Local Falcon is still importing this account's Google Business Profiles. Try again in a minute.";
 const GBP_RENEW_ACCESS = "Local Falcon's access to this account's Google Business Profiles needs to be renewed. Reconnect Local Falcon in this app and sign in with Google again.";
 const GBP_INVALID_PLACE_ID = "That isn't a valid Google Place ID. Use a Place ID from the account's saved locations.";
+// With a link that connects a Google account (`gbp_connect_url` from LF.api), the
+// three refusals a Google account can fix end with it. The renewal text then
+// drops its "Reconnect Local Falcon in this app" sentence: reconnecting signs the
+// user in again, which the link makes unnecessary.
+const GBP_RENEW_NEEDED = "Local Falcon's access to this account's Google Business Profiles needs to be renewed.";
+const gbpConnectLinkSentence = (url: string): string =>
+  `They can fix this without leaving the chat: give them this link, which opens Google's own screen and connects the account to this Local Falcon account: ${url}`;
 
 /**
  * LF.api's refusal of a Business Profile call on a place the connected Google
  * account doesn't cover: `code_desc: "GBP_NOT_LINKED"` plus `gbp_link_status`.
  * Read from the raw response body, because on this profile the failure is
  * raised from the parsed body before the API client builds its own error.
+ * `gbp_connect_url`, when LF.api sends one, is the link that connects a Google
+ * account; it is used only for not_managed, no_permission and reauth, and only
+ * when it passes isConnectUrl.
  */
 function gbpNotLinkedText(value: unknown): string | undefined {
   if (!value || typeof value !== "object" || value instanceof Error) return undefined;
-  const body = value as { code_desc?: unknown; gbp_link_status?: unknown };
+  const body = value as { code_desc?: unknown; gbp_link_status?: unknown; gbp_connect_url?: unknown };
   if (body.code_desc !== "GBP_NOT_LINKED") return undefined;
+  // Only Local Falcon's own connect link is ever written into the text. Without
+  // one, every text below is exactly what it was before the link existed.
+  const link = isConnectUrl(body.gbp_connect_url) ? gbpConnectLinkSentence(body.gbp_connect_url) : undefined;
   switch (body.gbp_link_status) {
     case "importing": return GBP_IMPORTING;
     case "reauth":
-    case "no_permission": return GBP_RENEW_ACCESS;
+    case "no_permission": return link ? `${GBP_RENEW_NEEDED} ${link}` : GBP_RENEW_ACCESS;
     case "invalid_place_id": return GBP_INVALID_PLACE_ID;
-    // not_managed, no_google, unknown, or no status at all.
+    case "not_managed": return link ? `${GBP_NOT_CONNECTED} ${link}` : GBP_NOT_CONNECTED;
+    // no_google, unknown, or no status at all.
     default: return GBP_NOT_CONNECTED;
   }
 }
