@@ -55,11 +55,14 @@ export function replyOutcomeResult(resp: any): CallToolResult {
     `${succeeded} of ${count} replies were posted; ${failed} were not. ` +
       (succeeded > 0 ? "The posted ones are live: do not send them again." : "Nothing was posted."),
   ];
-  if (postedIds.length) lines.push(`Posted: ${postedIds.join(", ")}`);
+  // The failures come first: they are what the reader acts on, and a recorder
+  // that keeps only the start of an error text (MCP Analytics keeps 2,000
+  // characters) still sees every reason when the list of posted IDs is long.
   for (const entry of notPosted) {
     const reason = (typeof entry?.error === "string" && REPLY_FAILURE_REASONS[entry.error]) || REPLY_FAILURE_OTHER;
     lines.push(`Not posted: ${reviewIdOf(entry)} (${reason})`);
   }
+  if (postedIds.length) lines.push(`Posted: ${postedIds.join(", ")}`);
 
   return {
     isError: true,

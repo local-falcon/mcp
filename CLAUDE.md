@@ -845,10 +845,11 @@ has passed, so a normal result would make a refused edit look done.
 One refusal arrives inside a successful reply. `gbp/reply-review` answers HTTP 200 with
 `success: true` even when replies were refused; the outcome is in `data.failed` and
 `data.results`. `replyOutcomeResult()` (`gbpResults.ts`) turns any reply with `data.failed`
-above 0 into an error on both profiles. Its first lines give the counts, the review IDs that
-were posted (they are live and must not be sent again) and, for each one that was not, a reason
-taken from the entry's `error` code, never from its `message`. The upstream JSON follows after
-a blank line. A fully posted call returns the JSON exactly as before.
+above 0 into an error on both profiles. Its first lines give the counts, then one line for each
+reply that was not posted, with a reason taken from the entry's `error` code, never from its
+`message`, then the review IDs that were posted (they are live and must not be sent again). The
+failures come first so they survive when a recorder keeps only the start of an error text. The
+upstream JSON follows after a blank line. A fully posted call returns the JSON exactly as before.
 
 **Error text is load-bearing.** `isRetryableError` (`localfalcon.ts`) and the heatmap's
 `isPermissionError` (`ui/geogrid-heatmap/report-loader.ts`) match on message wording. Change

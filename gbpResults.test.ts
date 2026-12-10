@@ -78,8 +78,8 @@ describe("review replies say which ones posted", () => {
     expect(result.isError).toBe(true);
     const lines = textOf(result).split("\n");
     expect(lines[0]).toBe("2 of 3 replies were posted; 1 were not. The posted ones are live: do not send them again.");
-    expect(lines[1]).toBe("Posted: review-1, review-3");
-    expect(lines[2]).toBe("Not posted: review-2 (the reply is too long)");
+    expect(lines[1]).toBe("Not posted: review-2 (the reply is too long)");
+    expect(lines[2]).toBe("Posted: review-1, review-3");
     expect(lines[3]).toBe("");
     // The upstream reply follows, as it is returned today.
     expect(textOf(result).split("\n\n").slice(1).join("\n\n")).toBe(JSON.stringify(resp, null, 2));
@@ -138,8 +138,8 @@ describe("review replies say which ones posted", () => {
       expect(result.isError).toBe(true);
       expect(summaryOf(result)).toBe([
         "2 of 3 replies were posted; 1 were not. The posted ones are live: do not send them again.",
-        "Posted: review-1, review-3",
         "Not posted: review-2 (the reply is too long)",
+        "Posted: review-1, review-3",
       ].join("\n"));
       expect(summaryOf(result)).not.toMatch(/plan|pricing|upgrade|purchase|checkout|recharge/i);
       expect(requests).toHaveLength(1);
