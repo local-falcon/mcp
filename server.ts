@@ -2,7 +2,7 @@ import { getRequestSource } from "./requestSource.js";
 import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY } from "./reportPayload.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
-import { createGbpConfirmationGate } from "./gbpConfirmation.js";
+import { createGbpConfirmationGate, profileFieldWipe } from "./gbpConfirmation.js";
 import { McpServer, ResourceTemplate, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import dotenv from "dotenv";
@@ -475,7 +475,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
     return registerAppTool(server, name, config, withRecording(name, config.annotations, profile, withProfilePolicy(profile, handler)));
   }
 
-  // Human approval for the seven destructive GBP operations. One gate per
+  // Human approval for the eight destructive GBP operations. One gate per
   // server, i.e. per session, so its small token store dies with the session.
   const gbpGate = recordGbpGate(createGbpConfirmationGate(server), () => server.server.transport?.sessionId);
 
@@ -2358,6 +2358,11 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         if (!updates && !clear && !replace) {
           return { content: [{ type: "text", text: "Provide 'updates', 'clear' or 'replace' for action 'details'." }] };
         }
+        // A cleared field is erased and a replaced one is overwritten wholesale.
+        if (profileFieldWipe(args)) {
+          const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "CLEAR_OR_REPLACE_FIELDS", args, signal: ctx.signal });
+          if (!gate.approved) return gate.result;
+        }
         resp = await updateGbpLocation(apiKey, placeId, {
           updates: updates ?? undefined,
           clear: clear ?? undefined,
@@ -2366,6 +2371,10 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       } else if (action === "hours") {
         if (!regular && !special && !clear) {
           return { content: [{ type: "text", text: "Provide 'regular', 'special' or 'clear' for action 'hours'." }] };
+        }
+        if (profileFieldWipe(args)) {
+          const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "CLEAR_OR_REPLACE_FIELDS", args, signal: ctx.signal });
+          if (!gate.approved) return gate.result;
         }
         resp = await updateGbpHours(apiKey, placeId, {
           regular: regular ?? undefined,

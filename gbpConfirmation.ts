@@ -16,6 +16,11 @@ import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/
 // able to satisfy on its own. This module puts a human back in the loop before
 // any of those seven operations is sent, without changing what the API sees.
 //
+// An eighth operation, CLEAR_OR_REPLACE_FIELDS, has no API token at all: the
+// profile tool's `clear` and `replace` parameters (action 'details' and action
+// 'hours') erase a field or overwrite it wholesale, and the API accepts them as
+// they come. Approval for those is enforced here only (see profileFieldWipe).
+//
 // Two paths, chosen by what the connected client can do:
 //
 //   1. Elicitation dialog (hard gate). If the client declared `elicitation.form`
@@ -64,7 +69,8 @@ export type GbpConfirmOperation =
   | "DELETE_LINK"
   | "REPLACE_SERVICES"
   | "CLOSED_PERMANENTLY"
-  | "SET_ATTRIBUTES";
+  | "SET_ATTRIBUTES"
+  | "CLEAR_OR_REPLACE_FIELDS";
 
 /** The slice of McpServer the gate needs. `McpServer` satisfies it via `.server`. */
 export type GateServer = { server: Pick<Server, "getClientCapabilities" | "elicitInput" | "transport"> };
@@ -151,6 +157,72 @@ function attributeHint(attr: any): string {
   return parts.join(" ");
 }
 
+// ── Clears and wholesale replaces on the profile tool ───────────────────────
+
+/** Comma-separated field names: trimmed, empty entries dropped, repeats dropped. */
+function fieldList(value: unknown): string[] {
+  const names: string[] = [];
+  for (const part of Array.isArray(value) ? value : [value]) {
+    if (typeof part !== "string") continue;
+    for (const name of part.split(",")) {
+      const trimmed = name.trim();
+      if (trimmed && !names.includes(trimmed)) names.push(trimmed);
+    }
+  }
+  return names;
+}
+
+/**
+ * The fields an updateLocalFalconGbpProfile call would erase (`clear`) or
+ * overwrite wholesale (`replace`). Applies to action 'details' and action
+ * 'hours', the two that take those parameters. Undefined when the call names no
+ * field in either, which is an ordinary merge edit and is not gated.
+ *
+ * The backend splits and trims the same way, and then accepts only its own field
+ * names, so this can only catch more than the backend would act on.
+ */
+export function profileFieldWipe(args: Record<string, unknown>): { clear: string[]; replace: string[] } | undefined {
+  if (args.action !== "details" && args.action !== "hours") return undefined;
+  const clear = fieldList(args.clear);
+  const replace = fieldList(args.replace);
+  return clear.length || replace.length ? { clear, replace } : undefined;
+}
+
+const WIPE_WARNING = "A cleared field is emptied. A replaced field keeps only what is sent in this call; anything else in it is removed.";
+
+function describeFieldWipe(a: Record<string, any>): OperationDescription {
+  const hours = a.action === "hours";
+  const { clear, replace } = profileFieldWipe(a) ?? { clear: [], replace: [] };
+  // Action 'hours' names its two fields 'regular' and 'special'.
+  const label = (name: string) => (hours && /^(regular|special)$/i.test(name) ? `${name.toLowerCase()} hours` : name);
+  const named = (field: string) => [...clear, ...replace].some((name) => name.toLowerCase() === field.toLowerCase());
+  // What the call carries: 'details' sends `updates`, 'hours' sends the two lists.
+  const sent: Record<string, unknown> = hours
+    ? { regular: a.regular, special: a.special }
+    : (a.updates !== null && typeof a.updates === "object" && !Array.isArray(a.updates) ? a.updates : {});
+  // Skip what puts nothing on the wire (stableStringify drops the same values).
+  const supplied = Object.keys(sent).filter((key) => stableStringify(sent[key]) !== "null");
+  const isReplaced = (key: string) => replace.some((name) => name.toLowerCase() === key.toLowerCase());
+  const values: Record<string, unknown> = {};
+  for (const key of supplied) if (isReplaced(key)) values[key] = sent[key];
+  const alsoUpdated = supplied.filter((key) => !isReplaced(key));
+
+  const sentences: string[] = [];
+  if (clear.length) sentences.push(`Erase from the Google Business Profile ${ident(a.placeId)}: ${listed(clear, label)}.`);
+  if (replace.length) sentences.push(`Replace the whole value of these fields on the Google Business Profile ${ident(a.placeId)}: ${listed(replace, label)}.`);
+  if (alsoUpdated.length) sentences.push(`The same call also updates: ${listed(alsoUpdated, label)}.`);
+
+  const warnings = [WIPE_WARNING];
+  if (named("serviceItems")) warnings.push("This is the ENTIRE service list.");
+  if (named("categories")) warnings.push("This changes the profile's categories.");
+
+  return {
+    summary: sentences.join(" "),
+    warning: warnings.join(" "),
+    details: { placeId: a.placeId, action: a.action, clear, replace, ...(Object.keys(values).length ? { values } : {}) },
+  };
+}
+
 const DESCRIBERS: Record<GbpConfirmOperation, (args: Record<string, any>) => OperationDescription> = {
   DELETE_POST: (a) => ({
     summary: `Permanently delete post ${ident(a.postId)} from the Google Business Profile ${ident(a.placeId)}.`,
@@ -195,6 +267,7 @@ const DESCRIBERS: Record<GbpConfirmOperation, (args: Record<string, any>) => Ope
       details: { placeId: a.placeId, attributes },
     };
   },
+  CLEAR_OR_REPLACE_FIELDS: describeFieldWipe,
 };
 
 export function describeGbpOperation(operation: GbpConfirmOperation, args: Record<string, unknown>): OperationDescription {
