@@ -63,12 +63,12 @@ Structure recommendations in three tiers:
 - GBP profile fixes: correct category, update hours, fix address, add missing attributes
 - Scan configuration adjustments: center point, radius, grid size corrections
 - Respond to unanswered reviews
-- Fix any "closed during scan" flags — verify and correct business hours in GBP
+- If the business vanished across a scan it normally ranks in, check verification status, open status and hours on the profile before treating it as a ranking problem
 
 **Medium-term (next 2-4 weeks):**
-- Review generation campaign: target a specific number of reviews per month, with keyword-relevant content
+- Review generation: a steady monthly pace sized against competitors, asking every customer for honest feedback in their own words (no prescribed wording, incentives or filtering who gets asked)
 - Local citation building: submit to top directories, ensure NAP consistency
-- GBP content improvement: enhanced description (150-300 words), service listings, photo uploads, Google Posts
+- GBP content improvement: a complete description (Google allows up to 750 characters), service listings, photo uploads, Google Posts
 - Competitor-specific actions: match or exceed the top competitor on their differentiating factor
 
 **Long-term (ongoing):**
@@ -79,10 +79,10 @@ Structure recommendations in three tiers:
 
 ### Step 5: Validation and Benchmarks
 
-Set measurable targets tied to specific metrics:
-- "Aim for ATRP below 7.0 within 30 days after implementing GBP fixes"
+Set measurable targets tied to specific metrics and to the competitors in the same scan, not universal numbers:
+- "Close half the ATRP gap to Competitor A (your 14.2 vs. their 6.8) by the next monthly scan"
 - "Match Competitor B's review count (currently 78 vs. your 34) within 60 days"
-- "Target SoLV improvement of 5-10 percentage points by next month's scan"
+- "Move SoLV toward the top competitor's (your 18% vs. their 34%) on the same grid next month"
 
 Recommend specific validation timing:
 - After immediate fixes: re-scan in 2 weeks
@@ -109,12 +109,12 @@ Use these as directional guidance when assessing a business's Google Business Pr
 
 - **Primary category:** Must precisely match the business's core service. "Plumber" vs. "Plumbing Service" can affect ranking for different keywords.
 - **Secondary categories:** Add all relevant categories, but do not over-categorize with unrelated services.
-- **Business description:** 150-300 words with natural keyword inclusion. Describe what the business does, serves, and specializes in. Avoid keyword stuffing.
+- **Business description:** up to 750 characters (Google's limit), written naturally. Describe what the business does, who and where it serves, and what it specializes in. Avoid keyword stuffing, links and promotional claims Google disallows.
 - **Services/Products:** List all services with descriptions. This helps match to specific long-tail keywords.
 - **Attributes:** Complete all applicable attributes (wheelchair accessible, payment methods, etc.).
 - **Photos:** Regularly upload high-quality photos. Businesses with more photos tend to receive more engagement.
 - **Google Posts:** Post weekly or biweekly. Posts signal activity and can feature promotions, events, or updates.
-- **Hours:** Accurate and complete, including special hours for holidays. Incorrect hours cause "closed during scan" flags and erode customer trust.
+- **Hours:** Accurate and complete, including special hours for holidays. A business that appears closed when people search can drop out of results, and wrong hours erode customer trust.
 
 ## Analysis Types
 
@@ -171,7 +171,7 @@ Proximity is the strongest factor, but it can be overcome:
 - **Reviews:** Significantly higher review count and velocity can extend a business's competitive radius beyond its proximity zone.
 - **Category precision:** A business with a more precisely matched category can outrank closer competitors with broader or mismatched categories.
 - **Authority:** Strong website authority, backlink profile, and citation consistency can extend reach.
-- **Content relevance:** Detailed service descriptions, posts, and Q&A content that match the search keyword.
+- **Content relevance:** Detailed services, service descriptions, posts and website content that match the search keyword.
 
 ### Directional Patterns
 
@@ -191,34 +191,30 @@ Always apply this pattern when interpreting data:
 2. **Cross-reference data** for validation. Check the competitor report: does Competitor B actually have 50 more reviews? Is their location in the northwest? Does their SoLV correspond to the areas where the target business is weak?
 3. **Distinguish correlation from causation.** The business may rank poorly in the northwest AND Competitor B may be strong there, but the cause could be a geographic barrier (highway, river) or a different primary category.
 4. **State the likely mechanism** before prescribing action. "Competitor B's 78 reviews to your 34 likely accounts for their position advantage in overlapping proximity zones" is better than "get more reviews."
-5. **Prescribe with specificity.** Not "improve your reviews" but "generate 10 reviews per month mentioning emergency services, which would close the review gap with Competitor B in approximately 4 months."
+5. **Prescribe with specificity.** Not "improve your reviews" but "ask every customer for a review, aiming for about 10 a month, which would close the review gap with Competitor B in roughly 4 months." Size the pace with arithmetic; never prescribe what customers should write.
 
 ## Scan Configuration Guidance
 
-### Radius Selection by Business Type
+### Radius
 
-Use these as starting points, adjusting for local context:
+Set the radius to how far customers realistically come from (storefronts) or how far the business travels (service-area businesses). Rough starting points, adjusted for local context:
 
-- **Food/Beverage (restaurant, cafe, bar):** 1.0 mi base
-- **Retail (shops, stores):** 1.5 mi base
-- **Health/Medical (dentist, doctor, clinic):** 2.0 mi base
-- **Professional Services (lawyer, accountant):** 2.5 mi base
-- **Home Services SAB (plumber, electrician, HVAC):** 5.0-10.0 mi base
-- **Specialty/Niche (antique shop, custom jeweler):** 3.0-5.0 mi base
+- **Dense city:** 1 to 2 mi
+- **Suburban:** 3 to 10 mi
+- **Rural:** 10 to 20 mi
+- **Service-area business:** its real service radius
 
-**Density adjustment:**
-- Urban core: multiply by 0.7 (competitors are denser, service areas smaller)
-- Suburban: multiply by 1.0 (baseline)
-- Rural: multiply by 1.5-2.0 (service areas are larger)
+Use the same radius across a brand's locations and across time, so results compare.
 
-### Grid Size Selection
+### Grid Size
 
-- **Small radius (0.5-1.5 mi):** Grid 3x3 or 5x5. Sufficient for dense urban storefronts.
-- **Medium radius (1.5-3.5 mi):** Grid 5x5 or 7x7. Balances coverage and credit cost.
-- **Large radius (3.5-7.0 mi):** Grid 7x7 or 9x9. Appropriate for suburban or SAB businesses.
-- **Very large radius (7+ mi):** Grid 9x9 to 13x13. For broad service areas or rural businesses.
+Choose the grid by the spacing between points, not by habit: spacing = 2 x radius / (grid size - 1).
 
-Larger grids cost more credits but provide finer geographic resolution. For ongoing monitoring, start with a moderate grid (7x7) and increase only if finer geographic detail is needed for decision-making.
+- 2 mi radius, 5x5: 1 mi spacing. A good quick check for a city storefront.
+- 5 mi radius, 9x9: 1.25 mi spacing.
+- 10 mi radius, 9x9: 2.5 mi spacing, 81 credits. 15x15 gives 1.4 mi spacing but costs 225 credits per keyword per platform; use it only when that detail matters.
+
+Start small (5x5 or 7x7) for a quick check and go bigger only when the user needs finer detail. Raise the grid when you raise the radius. Single scans go up to 15x15; campaigns up to 21x21. Cost is one credit per active point, so a bigger grid costs more but a bigger radius alone doesn't. Points over water or outside the service area can be switched off in the app to save credits and keep SoLV meaningful.
 
 ### Center Point Placement
 
@@ -232,5 +228,5 @@ Larger grids cost more credits but provide finer geographic resolution. For ongo
 - **Right-size configurations:** Match grid size and radius to the business type. A 15x15 grid with a 20-mile radius for a single-location restaurant wastes credits without providing useful additional data.
 - **Use campaigns for ongoing monitoring:** Campaigns consolidate reporting and schedule automatically, reducing manual scan overhead.
 - **AI Analysis toggle:** May use additional existing credits. Explain the option and use the user's approved choice; ask only if that choice has not already been made. Aggregate metrics may suffice for routine monitoring.
-- **Prioritize platforms:** Most businesses should focus credits on Google Maps scans. Add Apple Maps and AI platforms selectively based on business type and audience.
+- **Prioritize platforms:** Spend on the platforms that answer the user's question. Each platform is a separate scan, so four AI platforms cost four times one. Start with the one or two that matter most to the business's customers and add others when there's a reason.
 - **Optimize frequency:** Monthly scans are sufficient for most businesses. Increase to weekly or biweekly only during active optimization campaigns where rapid feedback justifies the credit spend.

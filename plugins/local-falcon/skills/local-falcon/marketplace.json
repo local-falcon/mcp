@@ -1,14 +1,13 @@
 {
   "name": "local-falcon",
   "display_name": "Local Falcon - AI Visibility & Local SEO Expert",
-  "version": "1.0.0",
   "description": "Local Falcon's frameworks for understanding local SEO, map visibility, AI visibility, Google Business Profile optimization, and related metrics.",
   "long_description": "Educational guidance for local SEO and AI visibility, including ChatGPT, Gemini, AI Mode, and AI Overviews. Explains SoLV versus SAIV, geo-grid interpretation, reviews, competitors, and multi-location strategy. Works without a connected account; uses Local Falcon MCP tools for relevant account-specific analysis when available. Perplexity is awareness-only and is not tracked by Local Falcon.",
   "author": "Local Falcon",
   "author_url": "https://www.localfalcon.com",
   "license": "MIT",
   "homepage": "https://www.localfalcon.com",
-  "repository": "https://github.com/local-falcon/local-visibility-skill",
+  "repository": "https://github.com/local-falcon/mcp",
   "documentation": "https://docs.localfalcon.com",
   "logo": "local-falcon-ai-logo.svg",
   "categories": [
@@ -30,7 +29,7 @@
     "solv",
     "saiv",
     "share of local voice",
-    "share of ai visibility",
+    "share of ai voice",
     "chatgpt visibility",
     "gemini visibility",
     "ai overviews",
@@ -84,15 +83,14 @@
     ]
   },
   "install": {
-    "instructions": "Upload the complete skill folder through the supported ChatGPT skill upload flow, or install it in your MCP client's supported skills directory.",
-    "npm": "npm install @local-falcon/skill",
+    "instructions": "Install the complete skill folder through your client's supported skill or plugin flow.",
     "manual": "Use the complete bundled folder, including SKILL.md and every reference file"
   },
   "related": {
     "mcp_server": {
       "package": "@local-falcon/mcp",
       "npm": "https://www.npmjs.com/package/@local-falcon/mcp",
-      "description": "Existing-account Local Falcon integration; bundled workflows target the ChatGPT tool profile"
+      "description": "Existing-account Local Falcon integration; the tool list varies by client"
     },
     "documentation": {
       "url": "https://docs.localfalcon.com",

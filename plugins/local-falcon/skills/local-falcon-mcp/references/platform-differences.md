@@ -40,9 +40,11 @@ This reference covers behavioral differences between each platform supported by 
 
 **AI-generated search results** that appear above or alongside traditional Google search results.
 
-**Available metrics:** ARP, ATRP, SAIV, Found In, Total Competitors
+**Available metrics:** SAIV, BPS, ARP and ATRP (from mention order), Found In, Total Competitors, and the cited `sources`
 
 **Not available:** SoLV (use SAIV instead), Competition SoLV, Max SoLV, Reviews, Rating
+
+**No answer at many points:** for many local searches Google shows no AI Overview at a given point. Those points are left out of SAIV, so the result can rest on far fewer points than the grid. Check how many points produced an answer before drawing conclusions.
 
 **Key behavior:** Google AI Overviews synthesize information from web sources to answer search queries. A business appears when Google's AI cites it as relevant. ARP and ATRP are pseudo-ranks derived from the order in which businesses are mentioned in the AI response, not traditional positional rankings.
 
@@ -58,7 +60,7 @@ This reference covers behavioral differences between each platform supported by 
 
 **Google's dedicated AI conversational search experience** — a separate interface from traditional search results.
 
-**Available metrics:** ARP, ATRP, SAIV, Found In, Total Competitors
+**Available metrics:** SAIV, BPS, ARP and ATRP (from mention order), Found In, Total Competitors, and the cited `sources`
 
 **Behavior:** Similar to AI Overviews but in a dedicated conversational context. The AI may provide more detailed responses and recommendations. Same pseudo-rank behavior as gaio — mention order, not positional ranking.
 
@@ -68,7 +70,7 @@ This reference covers behavioral differences between each platform supported by 
 
 **OpenAI's conversational AI** — users ask ChatGPT for local recommendations.
 
-**Available metrics:** ARP, ATRP, SAIV, Found In, Total Competitors
+**Available metrics:** SAIV, BPS, ARP and ATRP (from mention order), Found In, Total Competitors, and the cited `sources`
 
 **Key behavior:** ChatGPT generates recommendations based on its training data and any real-time search capabilities. Results reflect a combination of the business's web presence at training time and current web data.
 
@@ -85,7 +87,7 @@ This reference covers behavioral differences between each platform supported by 
 
 **Google's AI assistant** — integrated across Google ecosystem (Search, Android, Workspace).
 
-**Available metrics:** ARP, ATRP, SAIV, Found In, Total Competitors
+**Available metrics:** SAIV, BPS, ARP and ATRP (from mention order), Found In, Total Competitors, and the cited `sources`
 
 **Key behavior:** Gemini has native access to Google's data, potentially including Google Maps data, reviews, and business information. This may give Gemini's recommendations a different character from ChatGPT's.
 
@@ -95,10 +97,11 @@ This reference covers behavioral differences between each platform supported by 
 
 ### When to scan which platforms
 
-- **All businesses:** Google Maps should be the primary platform. Scan regularly.
-- **iOS-heavy markets:** Add Apple Maps scans to understand the full picture.
-- **Forward-looking businesses:** Add 1-2 AI platform scans (gaio + chatgpt or gemini) to establish baselines for AI visibility before it becomes critical.
-- **Comprehensive audits:** Scan across all relevant platforms to identify gaps — a business may dominate Google Maps but be invisible to ChatGPT users.
+Follow what the user wants to know, and remember each platform is a separate scan with its own cost.
+
+- **Map-pack visibility:** Google Maps, plus Apple Maps where customers lean iPhone.
+- **Being recommended by AI:** the AI platforms the user's customers actually use. ChatGPT and Google AI Mode are common starting points; add Gemini and AI Overviews for a fuller picture.
+- **A complete baseline:** maps and AI together, ideally as a campaign so they stay comparable over time. A business can lead Google Maps and be absent from ChatGPT, or the reverse.
 
 ### Maps vs. AI optimization — different strategies
 

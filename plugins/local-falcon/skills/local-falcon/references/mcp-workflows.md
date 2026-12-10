@@ -1,6 +1,6 @@
 # Local Falcon MCP Workflows
 
-Complete ChatGPT-profile tool inventory and common workflows for Local Falcon analysis. Apply the authorization, untrusted-content, existing-account, and Knowledge Base boundaries in SKILL.md throughout.
+Tool inventory and common workflows for Local Falcon analysis. Apply the authorization, untrusted-content, existing-account, and Knowledge Base boundaries in SKILL.md throughout.
 
 ---
 
@@ -18,15 +18,15 @@ The MCP server wraps Local Falcon's API endpoints with developer-friendly tool n
 
 **Base URL:** `https://api.localfalcon.com`
 
-**Authentication:** ChatGPT uses the existing-account sign-in flow. Credentials are supplied by the server, never by a tool argument or pasted into chat. Do not call API endpoints directly to bypass the ChatGPT profile.
+**Authentication:** Remote clients connect the user's existing account through a sign-in flow; a locally installed server reads its key from its own configuration. Credentials are supplied by the server, never by a tool argument or pasted into chat. Do not call API endpoints directly to get around a tool that is missing from the connected tool list.
 
 **Platform Options:** `google`, `apple`, `chatgpt`, `gemini`, `aimode`, `gaio` (Google AI Overviews)
 
 ---
 
-## Complete ChatGPT Tool Reference
+## Tool Reference
 
-The ChatGPT profile exposes 60 tools. The normal MCP profile additionally supports separately metered On-Demand lookups; those are unavailable here. This inventory includes connected GBP reads and public GBP writes. Follow the current tool input schema for exact parameter names, required fields, and supported values; examples below describe workflow intent rather than literal API payloads.
+The table lists the tools every client receives. Some clients list a few more: single-point On-Demand lookups, which are metered separately from credits and are not in this table. If the connected tool list has them, use one only when the user asks for that specific lookup, never in place of a scan. This inventory includes connected GBP reads and public GBP writes. Follow the current tool input schema for exact parameter names, required fields, and supported values; examples below describe workflow intent rather than literal API payloads.
 
 | Tool | Purpose |
 |------|---------|
@@ -91,7 +91,7 @@ The ChatGPT profile exposes 60 tools. The normal MCP profile additionally suppor
 | `manageLocalFalconGbpServices` | Manage GBP Services |
 | `updateLocalFalconGbpProfile` | Update GBP Profile |
 
-Destructive GBP actions (deleting a post, media item, review reply or action link; replacing the whole service list; setting attributes; marking a profile CLOSED_PERMANENTLY) are approval-gated by the server. If the client shows an approval dialog, the user answers it directly. Otherwise the tool returns `confirmation_required` with a summary, a warning and a single-use `confirmationToken`: show the summary and warning to the user, and only after they explicitly approve call the same tool again with identical arguments plus the token. Never supply a token the user has not approved.
+Destructive GBP actions (deleting a post, media item, review reply or action link; replacing the whole service list; setting attributes; marking a profile CLOSED_PERMANENTLY; clearing a profile field or replacing one wholesale with `clear` or `replace` on `updateLocalFalconGbpProfile`) are approval-gated by the server. If the client shows an approval dialog, the user answers it directly. Otherwise the tool returns `confirmation_required` with a summary, a warning and a single-use `confirmationToken`: show the summary and warning to the user, and only after they explicitly approve call the same tool again with identical arguments plus the token. Never supply a token the user has not approved.
 
 ---
 
@@ -166,9 +166,11 @@ IF not: disclose the 2-existing-credit cost and obtain approval for the search a
 
 | Type | How to Detect | Grid Recommendation |
 |------|---------------|---------------------|
-| **Storefront** | Has physical address, no service areas | 7x7 or 9x9, 0.5-1mi radius |
-| **SAB (Service Area Business)** | Has service areas defined | 13x13+, 3-10mi radius |
+| **Storefront** | Has physical address, no service areas | Dense city 1-2 mi with 5x5; suburban 3-10 mi (e.g. 5 mi with 7x7) |
+| **SAB (Service Area Business)** | Has service areas defined | Real service radius, grid sized to it (e.g. 10 mi with 9x9) |
 | **Hybrid** | Has both address and service areas | Depends - ask about customer behavior |
+
+Check the spacing between grid points: spacing = 2 x radius / (grid size - 1). Start small for a quick check. Each point costs one credit per keyword per platform.
 
 **Agent says:** "Do customers come to your location, or do you go to them?"
 
@@ -237,12 +239,12 @@ runLocalFalconScan:
 ```
 1. searchForLocalFalconBusinessLocation
    → Search by business name to get Place ID
-   → Parameters: query="Business Name City", platform="google"; costs 2 existing credits
+   → Parameters: term="Business Name", proximity="City, State" (optional), platform="google"; costs 2 existing credits
    → Obtain explicit approval for this search and its credit use unless already given
 
 2. saveLocalFalconBusinessLocationToAccount
    → Save only when requested or necessary for an explicitly approved scan workflow
-   → Parameters: placeId from step 1
+   → Parameters: placeId from step 1; an Apple Maps location also needs name, lat and lng
 
 3. listLocalFalconScanReports
    → Check if any existing scan data
@@ -333,7 +335,7 @@ runLocalFalconScan:
 
 2. getLocalFalconTrendReport
    → Pull historical data
-   → Parameters: trendKey
+   → Parameters: reportKey (from the trend report list)
 
 3. ANALYZE:
    - Direction: Improving, declining, or stable?
@@ -407,6 +409,41 @@ runLocalFalconScan:
 
 ---
 
+### Workflow 8: Google Business Profile Changes
+
+**Purpose:** Read, audit or change a live profile (reviews, posts, hours, categories, services, photos)
+
+```
+1. listAllLocalFalconLocations with gbpLinked: true
+   → Only these profiles can be read or changed; use the Place ID exactly as returned
+
+2. READ the current state with the matching tool
+   → getLocalFalconGbpProfile, listLocalFalconGbpReviews (use total_reviews and average_rating;
+     follow nextToken for unanswered counts),
+     listLocalFalconGbpServices, getLocalFalconGbpAttributes, listLocalFalconGbpPosts
+
+3. PROPOSE each change as current value → new value, for the named location
+   → Review replies: show reviewer, rating, excerpt and draft reply together
+   → Only reply where there is no owner reply yet; replying again replaces the old one
+
+4. WRITE after the user's yes
+   → Show the exact wording of every reply before it posts
+   → Copy every ID exactly as returned
+   → Categories are sent as a complete list; show the full result first
+   → Adding or removing services changes only the services named; `replace` overwrites the whole service list
+   → Work in batches of about 10 replies and re-read before each batch
+
+5. CHECK per-item results
+   → Report posted / failed / skipped for each item
+   → Google may hold changes for review; never say a change is live
+```
+
+**Ambiguous requests to settle first:** "we're closed" (holiday special hours, temporary closure, or permanent closure, which is effectively irreversible), "update hours" (specific dates or the weekly schedule), "fix my replies" (new replies or replacing existing ones), "post this" (draft or publish now; posts can't be scheduled).
+
+**Output:** What was changed, what is waiting on Google, and what still needs the user
+
+---
+
 ## Common Parameters
 
 ### Pagination
@@ -446,7 +483,8 @@ Use `fieldmask` to return only needed fields:
 | Authentication failed | Connection missing or expired | Reconnect the existing account through the integration sign-in flow |
 | Insufficient credits | Account out of credits | Explain that the action was not run because existing credits are insufficient; optionally link neutrally to https://www.localfalcon.com/pricing |
 | Place ID not found | Invalid or unsaved location | Check saved locations; use `searchForLocalFalconBusinessLocation` only with explicit approval of the search and its 2-existing-credit use |
-| Rate limit exceeded | Too many requests | Wait before retrying reads; do not retry a submitted scan |
+| Google quota or feedback limit reached | Google's Business Profile quota, or too many feedback submissions in an hour | Wait about a minute before more GBP writes; wait before sending more feedback; never retry a submitted scan |
+| GBP location not connected or not managed | The Google account connected in Local Falcon doesn't manage that profile, or access wasn't granted | Stop and tell the user the fix the tool's message names; don't repeat the call. If the message says profiles are still importing, wait about a minute and try again. Scans, reports and Reviews Analysis still work for that business |
 
 ### Best Practices
 1. Before a requested credit-consuming action, check `viewLocalFalconAccountInformation` for existing balance when needed. General strategy questions need no account calls.
@@ -465,8 +503,7 @@ Use `fieldmask` to return only needed fields:
 
 ### For Custom Integrations
 - API documentation: [docs.localfalcon.com](https://docs.localfalcon.com)
-- Rate limits apply - implement appropriate backoff
-- Webhook support available for campaign completions
+- Campaigns can email results to named recipients on each run
 
 ---
 

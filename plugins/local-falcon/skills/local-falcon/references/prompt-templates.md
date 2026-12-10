@@ -15,7 +15,7 @@ Location: [CITY, STATE]
 Primary Services: [SERVICES]
 
 I want to understand:
-1. Current SAIV (Share of AI Visibility) from available reports, or how to measure it if no reports are available
+1. Current SAIV (Share of AI Voice) and BPS (Buyer Persuasion Score) from available reports, or how to measure it if no reports are available
 2. Which authoritative sources AI platforms cite for my industry
 3. Gaps in my online presence that limit AI mentions
 4. Content and citation strategy to improve AI visibility
@@ -80,7 +80,7 @@ Check for:
 2. Attribute completeness
 3. Photo optimization
 4. Post strategy opportunities
-5. Q&A management
+5. Services and description
 6. Any red flags or compliance issues
 ```
 
@@ -227,7 +227,7 @@ Location density: [URBAN / SUBURBAN / RURAL]
 Primary service radius: [MILES]
 
 I need recommendations for:
-1. Optimal grid size (3x3 to 21x21)
+1. Optimal grid size (3x3 to 15x15 for single scans, up to 21x21 in campaigns)
 2. Recommended radius
 3. Scan frequency for tracking
 4. Credit-efficient configuration
