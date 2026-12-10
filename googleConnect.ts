@@ -29,7 +29,7 @@ const MAX_CONNECT_URL_LENGTH = 2048;
 const MAX_CONNECTED_ACCOUNTS = 25;
 
 const HOW =
-  "To add another Google account, or to give Local Falcon access to Business Profiles on one already connected, give the user connect_url. It opens Google's own screen; the account they choose is connected to this same Local Falcon account and its Business Profiles are imported within a few minutes. They do not need to log in to Local Falcon or disconnect anything. Afterwards, list the saved locations to see what was imported.";
+  "Only bring this up when the user asks to add or connect a Google account, asks why a listing of theirs is missing, or a Business Profile tool was refused for lack of access. Then give the user connect_url instead of describing steps in the Local Falcon web app. It opens Google's own screen; the account they choose is connected to this same Local Falcon account and its Business Profiles are imported within a few minutes. They do not need to log in to Local Falcon or disconnect anything. Afterwards, list the saved locations to see what was imported.";
 
 /**
  * True only for Local Falcon's own connect link: https, host
