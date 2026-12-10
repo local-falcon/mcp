@@ -8,6 +8,8 @@ tsconfig.json
 .github/
 .gitignore
 _spec/
+chatgpt/
+out/
 test.*
 scripts/
 CLAUDE.md

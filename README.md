@@ -288,12 +288,12 @@ Deleting a post, media item, review reply or action link, wholesale-replacing se
 
 ## Skills
 
-This repo includes two AI skills under `skills/`:
+This repo includes two AI skills under `plugins/local-falcon/skills/`:
 
 | Skill | Path | Description |
 |---|---|---|
-| **Local Falcon MCP** | `skills/local-falcon-mcp/` | MCP tool usage guidance for the ChatGPT profile |
-| **Local Visibility** | `skills/local-visibility-skill/` | General AI visibility & local SEO strategy — platform analysis, metrics interpretation, prompt templates |
+| **Local Falcon MCP** | `plugins/local-falcon/skills/local-falcon-mcp/` | MCP tool usage guidance |
+| **Local Visibility** | `plugins/local-falcon/skills/local-falcon/` | General AI visibility & local SEO strategy — platform analysis, metrics interpretation, prompt templates |
 
 ---
 

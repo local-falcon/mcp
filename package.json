@@ -15,10 +15,8 @@
     "dist",
     "!dist/vite.ui.config.js",
     "assets",
-    "skills",
+    "plugins",
     "manifest.json",
-    ".mcp.json",
-    ".claude-plugin",
     "SECURITY.md"
   ],
   "keywords": [
