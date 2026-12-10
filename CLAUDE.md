@@ -17,7 +17,7 @@ index.ts          → Entry point. Transport selection (STDIO, SSE, HTTP), sessi
 server.ts         → MCP tool registrations. Exports getServer() with session-selected tool registration
 serverInfo.ts     → What initialize returns besides the tools: title, one-line description, website, icon, instructions
 localfalcon.ts    → API client layer. All fetch functions, rate limiting, retry logic, timeout handling
-gbpConfirmation.ts → Human approval gate for the eight destructive GBP writes (elicitation, else preview → single-use token)
+gbpConfirmation.ts → Human approval gate for the eight destructive GBP writes (elicitation, else preview → single-use token, or an identical repeat call where the client cannot send one)
 gbpResults.ts     → Response data for two GBP tools: which review replies posted, and when more review pages exist
 oauth/            → OAuth 2.1 authorization server (routes, provider, config, state/client stores)
 plugins/local-falcon/ → The Claude plugin: manifest, server address and the only copy of the skills
@@ -362,16 +362,17 @@ gated. `REPLACE_SERVICES` on `manageLocalFalconGbpServices` is unchanged.
 |---|---|
 | Declares `elicitation.form` (Claude Desktop/Code, VS Code, Cursor, Inspector) | `server.server.elicitInput()` shows the user an approval dialog; the call proceeds only on `accept` with `confirm: true`. If the dialog is unanswered for the elicit timeout, or the request fails, the SDK cancels it and the gate falls back to the token row below, marking the preview `approval_prompt: timed_out|failed`. No answer is never approval. Needed because the claude.ai connector proxy in front of Claude Code advertises elicitation but never delivers the request (observed on staging 2026-09-28). |
 | No elicitation (ChatGPT today) | The tool returns `confirmation_required` with a summary, warning and a `confirmationToken` bound to a SHA-256 of the arguments. The identical call plus the token performs the action. Tokens are single-use, expire after 10 min, and are signed and bound to the API key rather than held by the session, because clients often reconnect between preview and approval. They are signed with a key derived from `OAUTH_REFRESH_TOKEN_SECRET`, so they survive restarts and work on every instance when it is set. Used tokens are remembered per process only. A token is used up only when accepted, so a mismatch leaves it valid. |
-| Cannot send the token (Meta AI's Muse; request sources in `GBP_REPEAT_CONFIRM_SOURCES`, default `muse`) | The preview has no token and carries `confirm_by: "repeat_call"`. The identical call, sent again between 3 s (`REPEAT_MIN_GAP_MS`) and 10 min after the preview, performs the action. It is bound to the API key and a SHA-256 of the arguments, works once, and a repeat that comes too soon restarts the wait. Pending previews are held per process, so a restart means one more preview. A call that carries a token, valid or not, stays on the token row. |
+| Cannot send the token (Meta AI's Muse; request sources in `GBP_REPEAT_CONFIRM_SOURCES`, default `muse`) | The preview has no token and carries `confirm_by: "repeat_call"`. The identical call, sent again between 3 s (`REPEAT_MIN_GAP_MS`) and 10 min after the preview, performs the action. It is bound to the API key and a SHA-256 of the arguments, works once, and a repeat that comes too soon restarts the wait. An identical call after an approved one is previewed again with a note that the earlier one may have taken effect. Pending previews are held per process, so a restart, or a repeat that lands on another instance, means one more preview. A call that carries a non-blank token, valid or not, stays on the token row, and an approval by token or dialog clears any preview waiting for a repeat. |
 
-**Why the third row exists, and what it gives up.** Meta AI runs the tool definitions it
-captured when the connector was submitted (2026-09-25), three days before `confirmationToken`
-was added, and its own tooling refuses any argument that is not in that copy. Until 2026-12-10
-no Meta AI user could complete a gated operation: every approved request came back as another
-preview. The repeat rule is weaker than a token, because a token cannot be produced by
-repeating a call: an assistant that sent the same request twice without asking would be
-approved. It is limited to request sources whose app puts its own approval prompt in front of
-every write, and `GBP_REPEAT_CONFIRM_SOURCES=off` turns it off without a code change. The
+**Why the third row exists, and what it gives up.** Meta AI runs tool definitions captured
+before `confirmationToken` was added, and its own tooling refuses any argument that is not in
+that copy. Without this rule no Meta AI user could complete a gated operation: every approved
+request came back as another preview. The repeat rule is weaker than a token, because a token
+cannot be produced by repeating a call: an assistant that sent the same request twice, more
+than 3 s apart, without asking would be approved. It is meant for an app that puts its own
+approval prompt in front of every write, but it is selected by the request source the client
+declares (`requestSource.ts`), which does not prove that. `GBP_REPEAT_CONFIRM_SOURCES=off`
+turns it off without a code change. The
 `gbp_confirm` analytics event records the route of each approval as `via`: `token`, `dialog`
 or `repeat`.
 
@@ -861,7 +862,7 @@ npm run docker:run
 | `server.ts` | MCP server factory — `getServer()` with session-selected tool registrations |
 | `localfalcon.ts` | API client — fetch functions, rate limiter, retry logic, types |
 | `serverInfo.ts` | Server title, one-line description, website, icon and instructions sent at `initialize`; the registration logo address |
-| `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token |
+| `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token, or an identical repeat call where the client cannot send one |
 | `gbpResults.ts` | Response data for GBP tools: an error naming which review replies posted, and the note that more review pages exist |
 | `feedbackScreenshots.ts` | Validates feedback screenshots (ChatGPT uploads, STDIO paths, base64) into data URIs; public-address-only downloads |
 | `eventStore.ts` | Bounded resumability buffer — replaces the SDK's unbounded example store |

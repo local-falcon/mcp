@@ -28,8 +28,8 @@ mock.module("node-fetch", () => ({
   },
 }));
 const { getServer } = await import("./server");
-const { runWithRequestSource } = await import("./requestSource");
-const { createGbpConfirmationGate, resetConfirmationTokenState, describeGbpOperation, profileFieldWipe, stableStringify, isRemoteTransport, repeatConfirmsFor, CANCELLED_TEXT, DEFAULT_LOCAL_ELICIT_TIMEOUT_MS, DEFAULT_REMOTE_ELICIT_TIMEOUT_MS, REPEAT_INSTRUCTIONS, REPEAT_MIN_GAP_MS, REPEAT_TOO_SOON_NOTE } = await import("./gbpConfirmation");
+const { runWithRequestSource, deriveRequestSource } = await import("./requestSource");
+const { createGbpConfirmationGate, resetConfirmationTokenState, describeGbpOperation, profileFieldWipe, stableStringify, isRemoteTransport, repeatConfirmsFor, CANCELLED_TEXT, DEFAULT_LOCAL_ELICIT_TIMEOUT_MS, DEFAULT_REMOTE_ELICIT_TIMEOUT_MS, REPEAT_ALREADY_APPROVED_NOTE, REPEAT_INSTRUCTIONS, REPEAT_MIN_GAP_MS, REPEAT_TOO_SOON_NOTE } = await import("./gbpConfirmation");
 const { recordGbpGate } = await import("./telemetry/wrap");
 const { NOOP_RECORDER, setRecorderForTests } = await import("./telemetry/recorder");
 
@@ -720,16 +720,116 @@ describe("clients that cannot send the token confirm by repeating the call", () 
     expect(REPEAT_INSTRUCTIONS).toBe("Show the summary and warning to the user. If they say yes, call this tool again with exactly the same arguments; that second call makes the change. Do not call again unless they say yes.");
   });
 
-  test("the identical call again approves once; a third call previews again", async () => {
+  test("the identical call again approves once; a third call previews again and says the change may be done", async () => {
     const { gate, clock } = repeatGate();
     await gate.confirm(request());
     clock.now += 10_000;
     expect(await gate.confirm(request())).toEqual({ approved: true, via: "repeat" });
-    clock.now += 10_000;
+    // A duplicate or retry of the approved call, even at once: not a second change.
     const third = await gate.confirm(request());
     expect(third.approved).toBe(false);
-    expect(bodyOf(third).confirm_by).toBe("repeat_call");
-    expect(bodyOf(third).note).toBeUndefined();
+    expect(bodyOf(third)).toMatchObject({ confirmation_required: true, changed: false, confirm_by: "repeat_call", note: REPEAT_ALREADY_APPROVED_NOTE });
+    expect(REPEAT_ALREADY_APPROVED_NOTE).toContain("may already have taken effect");
+    // Still too soon after that fresh preview.
+    clock.now += 1_000;
+    expect(bodyOf(await gate.confirm(request())).note).toBe(REPEAT_TOO_SOON_NOTE);
+    // A deliberate second round is possible, and is flagged the same way afterwards.
+    clock.now += 10_000;
+    expect(await gate.confirm(request())).toEqual({ approved: true, via: "repeat" });
+    clock.now += 10_000;
+    expect(bodyOf(await gate.confirm(request())).note).toBe(REPEAT_ALREADY_APPROVED_NOTE);
+  });
+
+  test("the already-approved note lapses with the preview window and is said once", async () => {
+    const { gate, clock } = repeatGate();
+    await gate.confirm(request());
+    clock.now += 10_000;
+    await gate.confirm(request());
+    clock.now += 10 * 60_000;
+    expect(bodyOf(await gate.confirm(request())).note).toBeUndefined();
+  });
+
+  test("two identical calls arriving together release one change", async () => {
+    const { gate, clock } = repeatGate();
+    await gate.confirm(request());
+    clock.now += 10_000;
+    const outcomes = await Promise.all([1, 2].map(() => gate.confirm(request())));
+    expect(outcomes.filter((outcome) => outcome.approved)).toHaveLength(1);
+    // And two arriving together with nothing pending: a preview and a too-soon, no change.
+    const other = await Promise.all([1, 2].map(() => gate.confirm(request({ postId: "post-9" }))));
+    expect(other.filter((outcome) => outcome.approved)).toHaveLength(0);
+    expect(bodyOf(other[1]).note).toBe(REPEAT_TOO_SOON_NOTE);
+  });
+
+  test("a preview waiting for a repeat never approves on a gate without the option, and the reverse", async () => {
+    const { gate, clock } = repeatGate();
+    const tokenGate = createGbpConfirmationGate(fakeServer(undefined), { now: () => clock.now });
+    await gate.confirm(request());
+    clock.now += 10_000;
+    const onTokenGate = await tokenGate.confirm(request());
+    expect(onTokenGate.approved).toBe(false);
+    expect(bodyOf(onTokenGate).confirmationToken).toMatch(/^[A-Za-z0-9_-]{48}$/);
+    clock.now += 10_000;
+    expect((await tokenGate.confirm(request())).approved).toBe(false);
+    // A preview issued by the token gate is not something a repeat can confirm.
+    const fresh = { postId: "post-7" };
+    await tokenGate.confirm(request(fresh));
+    clock.now += 10_000;
+    const firstOnRepeatGate = await gate.confirm(request(fresh));
+    expect(firstOnRepeatGate.approved).toBe(false);
+    expect(bodyOf(firstOnRepeatGate).confirm_by).toBe("repeat_call");
+  });
+
+  test("an approval by token clears the preview that was waiting for a repeat", async () => {
+    const { gate, clock } = repeatGate();
+    await gate.confirm(request());
+    clock.now += 10_000;
+    const tokenPreview = await gate.confirm(request({ confirmationToken: "A".repeat(48) }));
+    const token = bodyOf(tokenPreview).confirmationToken as string;
+    expect(await gate.confirm(request({ confirmationToken: token }))).toEqual({ approved: true, via: "token" });
+    clock.now += 10_000;
+    expect((await gate.confirm(request())).approved).toBe(false);
+  });
+
+  test("an approval by dialog on another session clears it too", async () => {
+    const { gate, clock } = repeatGate();
+    const dialogGate = createGbpConfirmationGate(
+      fakeServer({ elicitation: { form: {} } }, async () => ({ action: "accept", content: { confirm: true } })),
+      { now: () => clock.now, repeatConfirms: true },
+    );
+    await gate.confirm(request());
+    clock.now += 10_000;
+    expect(await dialogGate.confirm(request())).toEqual({ approved: true, via: "dialog" });
+    clock.now += 10_000;
+    expect((await gate.confirm(request())).approved).toBe(false);
+  });
+
+  test("a declined dialog leaves a waiting preview in place and approves nothing", async () => {
+    const { gate, clock } = repeatGate();
+    const dialogGate = createGbpConfirmationGate(
+      fakeServer({ elicitation: { form: {} } }, async () => ({ action: "decline" })),
+      { now: () => clock.now, repeatConfirms: true },
+    );
+    const declined = await dialogGate.confirm(request());
+    expect(declined.approved).toBe(false);
+    expect((declined as any).result.content[0].text).toBe(CANCELLED_TEXT);
+    clock.now += 10_000;
+    // The dialog gate never started a repeat preview, so this is a first call.
+    expect((await gate.confirm(request())).approved).toBe(false);
+  });
+
+  test("a client whose dialog goes unanswered gets the token preview, never the repeat rule", async () => {
+    let clock = 1_000_000;
+    const timedOut = async () => { throw new McpError(ErrorCode.RequestTimeout, "Request timed out"); };
+    const gate = createGbpConfirmationGate(fakeServer({ elicitation: { form: {} } }, timedOut), { now: () => clock, repeatConfirms: true, elicitTimeoutMs: 50 });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const outcome = await gate.confirm(request());
+      expect(outcome.approved, `attempt ${attempt}`).toBe(false);
+      expect(bodyOf(outcome)).toMatchObject({ confirmation_required: true, changed: false, approval_prompt: "timed_out" });
+      expect(bodyOf(outcome).confirmationToken).toMatch(/^[A-Za-z0-9_-]{48}$/);
+      expect(bodyOf(outcome).confirm_by).toBeUndefined();
+      clock += 10_000;
+    }
   });
 
   test("a call that differs by one value is not approved, and the original pair still confirms", async () => {
@@ -776,6 +876,59 @@ describe("clients that cannot send the token confirm by repeating the call", () 
     expect(bodyOf(late).note).toBeUndefined();
     clock.now += 10_000;
     expect((await gate.confirm(request())).approved).toBe(true);
+  });
+
+  test("the preview lasts up to, not including, ten minutes", async () => {
+    const lastMoment = repeatGate();
+    await lastMoment.gate.confirm(request());
+    lastMoment.clock.now += 10 * 60_000 - 1;
+    expect((await lastMoment.gate.confirm(request())).approved).toBe(true);
+    const onTheDot = repeatGate();
+    await onTheDot.gate.confirm(request({ postId: "post-3" }));
+    onTheDot.clock.now += 10 * 60_000;
+    expect((await onTheDot.gate.confirm(request({ postId: "post-3" }))).approved).toBe(false);
+  });
+
+  test("a too-soon repeat restarts the ten minutes as well as the wait", async () => {
+    const { gate, clock } = repeatGate();
+    await gate.confirm(request());
+    clock.now += 1_000;
+    const early = await gate.confirm(request());
+    expect(bodyOf(early)).toMatchObject({ note: REPEAT_TOO_SOON_NOTE, expires_in_seconds: 600 });
+    clock.now += 10 * 60_000 - 500;
+    expect((await gate.confirm(request())).approved).toBe(true);
+  });
+
+  test("a clock that steps backwards only lengthens the wait", async () => {
+    const { gate, clock } = repeatGate();
+    await gate.confirm(request());
+    clock.now -= 60_000;
+    expect(bodyOf(await gate.confirm(request())).note).toBe(REPEAT_TOO_SOON_NOTE);
+    clock.now += REPEAT_MIN_GAP_MS;
+    expect((await gate.confirm(request())).approved).toBe(true);
+  });
+
+  test("a blank token counts as no token, as it does for the argument hash", async () => {
+    const { gate, clock } = repeatGate();
+    const first = await gate.confirm(request({ confirmationToken: "   " }));
+    expect(bodyOf(first).confirm_by).toBe("repeat_call");
+    clock.now += 10_000;
+    expect(await gate.confirm(request({ confirmationToken: "" }))).toEqual({ approved: true, via: "repeat" });
+  });
+
+  test("an expired or mismatched token on a repeat gate is refused on the token path", async () => {
+    const { gate, clock } = repeatGate();
+    const tokenGate = createGbpConfirmationGate(fakeServer(undefined), { now: () => clock.now });
+    const token = bodyOf(await tokenGate.confirm(request())).confirmationToken as string;
+    await gate.confirm(request({ postId: "post-2" }));
+    clock.now += 10_000;
+    const mismatch = await gate.confirm(request({ postId: "post-2", confirmationToken: token }));
+    expect(mismatch.approved).toBe(false);
+    expect(bodyOf(mismatch).previous_token).toBe("mismatch");
+    clock.now += 10 * 60_000;
+    const expired = await gate.confirm(request({ confirmationToken: token }));
+    expect(expired.approved).toBe(false);
+    expect(bodyOf(expired).previous_token).toBe("expired");
   });
 
   test("values that put nothing on the wire do not break the match", async () => {
@@ -844,10 +997,28 @@ describe("clients that cannot send the token confirm by repeating the call", () 
     expect(repeatConfirmsFor("unknown", {})).toBe(false);
     expect(repeatConfirmsFor("muse", { GBP_REPEAT_CONFIRM_SOURCES: "off" })).toBe(false);
     expect(repeatConfirmsFor("muse", { GBP_REPEAT_CONFIRM_SOURCES: " OFF " })).toBe(false);
+    for (const off of ["none", "false", "0", "disabled", "False"]) {
+      expect(repeatConfirmsFor("muse", { GBP_REPEAT_CONFIRM_SOURCES: off }), off).toBe(false);
+      // A switch-off word never enables a client that happens to carry that name.
+      expect(repeatConfirmsFor(off.toLowerCase(), { GBP_REPEAT_CONFIRM_SOURCES: off }), off).toBe(false);
+    }
+    expect(repeatConfirmsFor("muse-2", {})).toBe(false);
+    expect(repeatConfirmsFor("MUSE", {})).toBe(true);
     expect(repeatConfirmsFor("grok", { GBP_REPEAT_CONFIRM_SOURCES: " Muse , grok " })).toBe(true);
     expect(repeatConfirmsFor("muse", { GBP_REPEAT_CONFIRM_SOURCES: " Muse , grok " })).toBe(true);
     expect(repeatConfirmsFor("muse", { GBP_REPEAT_CONFIRM_SOURCES: "" })).toBe(true);
     expect(repeatConfirmsFor("", { GBP_REPEAT_CONFIRM_SOURCES: "muse,," })).toBe(false);
+  });
+
+  test("a connection that names itself Muse, with no other signal, resolves to the muse request source", () => {
+    const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "Muse", version: "1.0.0" } } };
+    const source = deriveRequestSource({ headers: {}, body: initialize });
+    expect(source.value).toBe("muse");
+    expect(repeatConfirmsFor(source.value, {})).toBe(true);
+    // A recognised platform outranks the client name, so these do not confirm by repeating.
+    for (const headers of [{ "user-agent": "openai-mcp/1.0.0" }, { origin: "https://claude.ai" }]) {
+      expect(repeatConfirmsFor(deriveRequestSource({ headers, body: initialize }).value, {})).toBe(false);
+    }
   });
 
   test("a session that identifies as Meta AI's Muse confirms by repeating, end to end", async () => {
@@ -901,5 +1072,16 @@ describe("clients that cannot send the token confirm by repeating the call", () 
     expect(events[0]).toMatchObject({ tool: "manageLocalFalconGbpPosts", operation: "DELETE_POST", approved: false, tokenSupplied: false });
     expect("via" in events[0]).toBe(false);
     expect(events[1]).toMatchObject({ approved: true, tokenSupplied: false, via: "repeat" });
+
+    const tokenGate = recordGbpGate(createGbpConfirmationGate(fakeServer(undefined)), () => "session-2");
+    const token = bodyOf(await tokenGate.confirm(request({ postId: "post-4" }))).confirmationToken as string;
+    await tokenGate.confirm(request({ postId: "post-4", confirmationToken: token }));
+    expect(events[3]).toMatchObject({ approved: true, tokenSupplied: true, via: "token" });
+    const dialogGate = recordGbpGate(
+      createGbpConfirmationGate(fakeServer({ elicitation: { form: {} } }, async () => ({ action: "accept", content: { confirm: true } }))),
+      () => "session-3",
+    );
+    await dialogGate.confirm(request({ postId: "post-5" }));
+    expect(events[4]).toMatchObject({ approved: true, via: "dialog" });
   });
 });

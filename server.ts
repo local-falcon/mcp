@@ -1887,7 +1887,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
   // instead enforced here, for the seven gated operations, by gbpConfirmation.ts:
   // an elicitation dialog when the client supports elicitation.form, otherwise a
   // preview → argument-bound, single-use confirmationToken round trip (also the
-  // fallback when a dialog goes unanswered: no answer is never approval). The gate
+  // fallback when a dialog goes unanswered: no answer is never approval). A client
+  // that cannot send the token confirms by repeating the identical call. The gate
   // runs before the client-layer call, so a declined or missing approval never
   // reaches the API.
 
