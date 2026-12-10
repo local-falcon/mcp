@@ -477,7 +477,7 @@ Use fieldmasks on each call to keep context manageable. Not all report types wil
   }
 
   // Human approval for the eight destructive GBP operations. One gate per
-  // server, i.e. per session, so its small token store dies with the session.
+  // server, i.e. per session; its tokens outlive the session (gbpConfirmation.ts).
   const gbpGate = recordGbpGate(createGbpConfirmationGate(server), () => server.server.transport?.sessionId);
 
   // Version the changed HTML to refresh host caches; retain the previous URI.
@@ -2145,7 +2145,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           replace: replace ?? undefined,
         });
       } else {
-        const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpPosts", operation: "DELETE_POST", args, signal: ctx.signal });
+        const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpPosts", operation: "DELETE_POST", args, apiKey, signal: ctx.signal });
         if (!gate.approved) return gate.result;
         resp = await deleteGbpPost(apiKey, placeId, postId as string);
       }
@@ -2186,7 +2186,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         }
         resp = await updateGbpMedia(apiKey, placeId, mediaId as string, category);
       } else {
-        const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpMedia", operation: "DELETE_MEDIA", args, signal: ctx.signal });
+        const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpMedia", operation: "DELETE_MEDIA", args, apiKey, signal: ctx.signal });
         if (!gate.approved) return gate.result;
         resp = await deleteGbpMedia(apiKey, placeId, mediaId as string);
       }
@@ -2232,7 +2232,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         if (!placeId || !reviewId) {
           return { content: [{ type: "text", text: "placeId and reviewId are both required for action 'delete'." }] };
         }
-        const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpReviewReplies", operation: "DELETE_REPLY", args, signal: ctx.signal });
+        const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpReviewReplies", operation: "DELETE_REPLY", args, apiKey, signal: ctx.signal });
         if (!gate.approved) return gate.result;
         resp = await deleteGbpReviewReply(apiKey, placeId, reviewId);
       }
@@ -2269,7 +2269,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       } else if (action === "update") {
         resp = await updateGbpLink(apiKey, placeId, linkId as string, handleNullOrUndefined(uri), isPreferred ?? undefined);
       } else {
-        const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpActionLinks", operation: "DELETE_LINK", args, signal: ctx.signal });
+        const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpActionLinks", operation: "DELETE_LINK", args, apiKey, signal: ctx.signal });
         if (!gate.approved) return gate.result;
         resp = await deleteGbpLink(apiKey, placeId, linkId as string);
       }
@@ -2314,7 +2314,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           price: svc.price ?? undefined,
         }));
         if (action === "replace") {
-          const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpServices", operation: "REPLACE_SERVICES", args, signal: ctx.signal });
+          const gate = await gbpGate.confirm({ tool: "manageLocalFalconGbpServices", operation: "REPLACE_SERVICES", args, apiKey, signal: ctx.signal });
           if (!gate.approved) return gate.result;
         }
         resp = action === "add"
@@ -2364,7 +2364,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         }
         // A cleared field is erased and a replaced one is overwritten wholesale.
         if (profileFieldWipe(args)) {
-          const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "CLEAR_OR_REPLACE_FIELDS", args, signal: ctx.signal });
+          const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "CLEAR_OR_REPLACE_FIELDS", args, apiKey, signal: ctx.signal });
           if (!gate.approved) return gate.result;
         }
         resp = await updateGbpLocation(apiKey, placeId, {
@@ -2377,7 +2377,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           return { content: [{ type: "text", text: "Provide 'regular', 'special' or 'clear' for action 'hours'." }] };
         }
         if (profileFieldWipe(args)) {
-          const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "CLEAR_OR_REPLACE_FIELDS", args, signal: ctx.signal });
+          const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "CLEAR_OR_REPLACE_FIELDS", args, apiKey, signal: ctx.signal });
           if (!gate.approved) return gate.result;
         }
         resp = await updateGbpHours(apiKey, placeId, {
@@ -2391,7 +2391,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           return { content: [{ type: "text", text: "status is required for action 'status'." }] };
         }
         if (status === "CLOSED_PERMANENTLY") {
-          const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "CLOSED_PERMANENTLY", args, signal: ctx.signal });
+          const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "CLOSED_PERMANENTLY", args, apiKey, signal: ctx.signal });
           if (!gate.approved) return gate.result;
         }
         resp = await updateGbpStatus(apiKey, placeId, status, handleNullOrUndefined(openingDate));
@@ -2406,7 +2406,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           unset_values: attr.unset_values ?? undefined,
           uris: attr.uris ?? undefined,
         }));
-        const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "SET_ATTRIBUTES", args, signal: ctx.signal });
+        const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "SET_ATTRIBUTES", args, apiKey, signal: ctx.signal });
         if (!gate.approved) return gate.result;
         resp = await updateGbpAttributes(apiKey, placeId, payload);
       }
