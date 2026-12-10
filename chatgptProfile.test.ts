@@ -689,16 +689,17 @@ describe("ChatGPT Business Profile not-linked refusals", () => {
   // When LF.api sends a link that connects a Google account (`gbp_connect_url`),
   // the three refusals a Google account can fix end with it.
   const CONNECT_URL = "https://app.localfalcon.com/oauth-v2/connect?t=abc123.1765400000.0f0f0f";
-  const LINK_SENTENCE = `They can fix this without leaving the chat: give them this link, which opens Google's own screen and connects the account to this Local Falcon account: ${CONNECT_URL}`;
+  const ADD_SENTENCE = `If the user manages it with a different Google account, they can add that account without leaving the chat: give them this link, which opens Google's own screen and connects the account to this Local Falcon account: ${CONNECT_URL}`;
+  const RENEW_SENTENCE = `The user can renew it without leaving the chat: give them this link, which opens Google's own screen, and ask them to choose the same Google account: ${CONNECT_URL}`;
   const RENEW_NEEDED = "Local Falcon's access to this account's Google Business Profiles needs to be renewed.";
   const refuseWithLink = (status: string | undefined, gbp_connect_url: unknown) => {
     refuse(status);
     responseBody = { ...(responseBody as object), gbp_connect_url };
   };
   const linked: Array<[string, string]> = [
-    ["not_managed", `${NOT_CONNECTED} ${LINK_SENTENCE}`],
-    ["no_permission", `${RENEW_NEEDED} ${LINK_SENTENCE}`],
-    ["reauth", `${RENEW_NEEDED} ${LINK_SENTENCE}`],
+    ["not_managed", `${NOT_CONNECTED} ${ADD_SENTENCE}`],
+    ["no_permission", `${RENEW_NEEDED} ${RENEW_SENTENCE}`],
+    ["reauth", `${RENEW_NEEDED} ${RENEW_SENTENCE}`],
   ];
 
   for (const [status, want] of linked) {
@@ -709,7 +710,7 @@ describe("ChatGPT Business Profile not-linked refusals", () => {
       expect(result.isError).toBe(true);
       const text = textOf(result);
       expect(text).toBe(want);
-      expect(text.endsWith(LINK_SENTENCE)).toBe(true);
+      expect(text.endsWith(CONNECT_URL)).toBe(true);
       expect(text).not.toContain("Reconnect Local Falcon in this app");
       expect(text.replace(CONNECT_URL, "")).not.toMatch(/plan|pricing|upgrade|purchase/i);
       expect(requests).toHaveLength(1);

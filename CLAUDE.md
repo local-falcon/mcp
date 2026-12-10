@@ -502,14 +502,20 @@ shown to a user or written into a message.
 
 **Refusals on the ChatGPT profile** (`gbpNotLinkedText`, `chatgptPolicy.ts`). When a
 `GBP_NOT_LINKED` refusal carries a `gbp_connect_url` that passes `isConnectUrl()`, three texts
-end with: "They can fix this without leaving the chat: give them this link, which opens Google's
-own screen and connects the account to this Local Falcon account: {url}".
+end with a sentence that gives the link. `not_managed` says a different Google account can be
+added; `no_permission` and `reauth` say access can be renewed by choosing the same Google
+account. Both end with the link itself.
 
 | `gbp_link_status` | With a valid link |
 |---|---|
 | `not_managed` | The not-connected text, then the sentence |
 | `no_permission`, `reauth` | "…needs to be renewed.", then the sentence. The "Reconnect Local Falcon in this app and sign in with Google again." sentence is dropped |
 | `no_google`, `importing`, `invalid_place_id`, unknown, none | Unchanged; the link is not used |
+
+**The link is never recorded.** It works for 30 minutes for whoever holds it, so
+`redactConnectLinks()` (`telemetry/fingerprint.ts`) replaces its signed part with `[redacted]`
+in every body and error text the analytics recorder stores. What the client receives is not
+changed.
 
 Without the field, or with a value that fails `isConnectUrl()`, every text is byte for byte what
 it was before. The normal profile needs no code for this: it passes LF.api's own message through

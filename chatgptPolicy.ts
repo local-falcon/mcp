@@ -79,8 +79,11 @@ const GBP_INVALID_PLACE_ID = "That isn't a valid Google Place ID. Use a Place ID
 // drops its "Reconnect Local Falcon in this app" sentence: reconnecting signs the
 // user in again, which the link makes unnecessary.
 const GBP_RENEW_NEEDED = "Local Falcon's access to this account's Google Business Profiles needs to be renewed.";
-const gbpConnectLinkSentence = (url: string): string =>
-  `They can fix this without leaving the chat: give them this link, which opens Google's own screen and connects the account to this Local Falcon account: ${url}`;
+// Two sentences, because the fix differs: another Google account is added, an existing one is renewed.
+const gbpAddAccountSentence = (url: string): string =>
+  `If the user manages it with a different Google account, they can add that account without leaving the chat: give them this link, which opens Google's own screen and connects the account to this Local Falcon account: ${url}`;
+const gbpRenewAccessSentence = (url: string): string =>
+  `The user can renew it without leaving the chat: give them this link, which opens Google's own screen, and ask them to choose the same Google account: ${url}`;
 
 /**
  * LF.api's refusal of a Business Profile call on a place the connected Google
@@ -97,13 +100,13 @@ function gbpNotLinkedText(value: unknown): string | undefined {
   if (body.code_desc !== "GBP_NOT_LINKED") return undefined;
   // Only Local Falcon's own connect link is ever written into the text. Without
   // one, every text below is exactly what it was before the link existed.
-  const link = isConnectUrl(body.gbp_connect_url) ? gbpConnectLinkSentence(body.gbp_connect_url) : undefined;
+  const url = isConnectUrl(body.gbp_connect_url) ? body.gbp_connect_url : undefined;
   switch (body.gbp_link_status) {
     case "importing": return GBP_IMPORTING;
     case "reauth":
-    case "no_permission": return link ? `${GBP_RENEW_NEEDED} ${link}` : GBP_RENEW_ACCESS;
+    case "no_permission": return url ? `${GBP_RENEW_NEEDED} ${gbpRenewAccessSentence(url)}` : GBP_RENEW_ACCESS;
     case "invalid_place_id": return GBP_INVALID_PLACE_ID;
-    case "not_managed": return link ? `${GBP_NOT_CONNECTED} ${link}` : GBP_NOT_CONNECTED;
+    case "not_managed": return url ? `${GBP_NOT_CONNECTED} ${gbpAddAccountSentence(url)}` : GBP_NOT_CONNECTED;
     // no_google, unknown, or no status at all.
     default: return GBP_NOT_CONNECTED;
   }

@@ -3,7 +3,7 @@ import net from "net";
 import os from "os";
 import { v7 as uuidv7 } from "uuid";
 import { bodyRef, utcDay, DEFAULT_LARGE_BODY_BYTES } from "./bodies.js";
-import { fingerprint, setFingerprintSalt } from "./fingerprint.js";
+import { fingerprint, redactConnectLinks, redactConnectLinksInBody, setFingerprintSalt } from "./fingerprint.js";
 import { parseSettings, pollSettings, type RecorderSettings } from "./settings.js";
 import { Writer, type SessionPatch, type SqlClient } from "./writer.js";
 import type {
@@ -96,7 +96,7 @@ export function toJson(value: unknown): string | null {
 /** Text Postgres accepts (no NUL), trimmed to max. */
 function txt(value: unknown, max = 10_000): string | null {
   if (value === undefined || value === null) return null;
-  const s = String(value);
+  const s = redactConnectLinks(String(value));
   return (s.includes("\0") ? s.replace(/\0/g, "") : s).slice(0, max);
 }
 
@@ -242,7 +242,8 @@ class LiveRecorder implements Recorder {
 
   /** Hashes a body and queues it unless already written today. */
   private async storeBody(data: string | Buffer, contentType: string | undefined): Promise<{ sha: Buffer; bytes: number }> {
-    const ref = await bodyRef(data, this.cfg.largeBodyBytes);
+    // A connect link is live for 30 minutes: it is never stored (see redactConnectLinks).
+    const ref = await bodyRef(redactConnectLinksInBody(data), this.cfg.largeBodyBytes);
     const day = utcDay();
     if (!this.writer.hasBody(day, ref.sha)) this.writer.pushBody(day, ref.sha, ref.data, contentType);
     return { sha: ref.sha, bytes: ref.bytes };
