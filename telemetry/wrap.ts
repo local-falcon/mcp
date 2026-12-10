@@ -104,7 +104,7 @@ export function withRecording<H extends (...args: any[]) => any>(
   return wrapped as unknown as H;
 }
 
-/** Records each GBP approval decision (approved, preview with token, or cancelled). */
+/** Records each GBP approval decision (approved and by which route, preview, or cancelled). */
 export function recordGbpGate<G extends { confirm: (req: any) => Promise<any> }>(gate: G, sessionId: () => string | undefined): G {
   const confirm = gate.confirm;
   return {
@@ -118,6 +118,7 @@ export function recordGbpGate<G extends { confirm: (req: any) => Promise<any> }>
           tool: req?.tool,
           operation: req?.operation,
           approved: !!outcome?.approved,
+          ...(outcome?.approved && outcome.via ? { via: outcome.via } : {}),
           tokenSupplied: typeof req?.args?.confirmationToken === "string",
           ms: Math.round(performance.now() - t0),
         }),

@@ -2,7 +2,7 @@ import { getRequestSource } from "./requestSource.js";
 import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY } from "./reportPayload.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
-import { createGbpConfirmationGate, profileFieldWipe } from "./gbpConfirmation.js";
+import { createGbpConfirmationGate, profileFieldWipe, repeatConfirmsFor } from "./gbpConfirmation.js";
 import { replyOutcomeResult, withReviewPaging } from "./gbpResults.js";
 import { SERVER_DESCRIPTION, SERVER_ICONS, SERVER_INSTRUCTIONS, SERVER_TITLE, SERVER_WEBSITE_URL } from "./serverInfo.js";
 import { McpServer, ResourceTemplate, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -275,7 +275,11 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
 
   // Human approval for the eight destructive GBP operations. One gate per
   // server, i.e. per session; its tokens outlive the session (gbpConfirmation.ts).
-  const gbpGate = recordGbpGate(createGbpConfirmationGate(server), () => server.server.transport?.sessionId);
+  // A client that cannot send the token confirms by repeating the call instead.
+  const gbpGate = recordGbpGate(
+    createGbpConfirmationGate(server, { repeatConfirms: repeatConfirmsFor(requestSource) }),
+    () => server.server.transport?.sessionId,
+  );
 
   // Version the changed HTML to refresh host caches; retain the previous URI.
   const registerGeogridResource = (uiUri: string) => registerAppResource(server, "Geo-Grid Heatmap", uiUri, {}, async () => {

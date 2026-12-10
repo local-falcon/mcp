@@ -362,6 +362,18 @@ gated. `REPLACE_SERVICES` on `manageLocalFalconGbpServices` is unchanged.
 |---|---|
 | Declares `elicitation.form` (Claude Desktop/Code, VS Code, Cursor, Inspector) | `server.server.elicitInput()` shows the user an approval dialog; the call proceeds only on `accept` with `confirm: true`. If the dialog is unanswered for the elicit timeout, or the request fails, the SDK cancels it and the gate falls back to the token row below, marking the preview `approval_prompt: timed_out|failed`. No answer is never approval. Needed because the claude.ai connector proxy in front of Claude Code advertises elicitation but never delivers the request (observed on staging 2026-09-28). |
 | No elicitation (ChatGPT today) | The tool returns `confirmation_required` with a summary, warning and a `confirmationToken` bound to a SHA-256 of the arguments. The identical call plus the token performs the action. Tokens are single-use, expire after 10 min, and are signed and bound to the API key rather than held by the session, because clients often reconnect between preview and approval. They are signed with a key derived from `OAUTH_REFRESH_TOKEN_SECRET`, so they survive restarts and work on every instance when it is set. Used tokens are remembered per process only. A token is used up only when accepted, so a mismatch leaves it valid. |
+| Cannot send the token (Meta AI's Muse; request sources in `GBP_REPEAT_CONFIRM_SOURCES`, default `muse`) | The preview has no token and carries `confirm_by: "repeat_call"`. The identical call, sent again between 3 s (`REPEAT_MIN_GAP_MS`) and 10 min after the preview, performs the action. It is bound to the API key and a SHA-256 of the arguments, works once, and a repeat that comes too soon restarts the wait. Pending previews are held per process, so a restart means one more preview. A call that carries a token, valid or not, stays on the token row. |
+
+**Why the third row exists, and what it gives up.** Meta AI runs the tool definitions it
+captured when the connector was submitted (2026-09-25), three days before `confirmationToken`
+was added, and its own tooling refuses any argument that is not in that copy. Until 2026-12-10
+no Meta AI user could complete a gated operation: every approved request came back as another
+preview. The repeat rule is weaker than a token, because a token cannot be produced by
+repeating a call: an assistant that sent the same request twice without asking would be
+approved. It is limited to request sources whose app puts its own approval prompt in front of
+every write, and `GBP_REPEAT_CONFIRM_SOURCES=off` turns it off without a code change. The
+`gbp_confirm` analytics event records the route of each approval as `via`: `token`, `dialog`
+or `repeat`.
 
 Every write-tool schema carries `confirmationToken` (Zod v3 strips unknown keys, so it must
 be declared). Gate results never set `isError` or `success:false`, so `withProfilePolicy`

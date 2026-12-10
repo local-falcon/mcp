@@ -38,6 +38,19 @@ import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/
 //      reconnect between the preview and the approval, and a per-session token
 //      store refused every such approval.
 //
+//   3. Preview → identical call (same step, without the token). A client whose
+//      stored copy of the tool inputs predates confirmationToken cannot send
+//      the field at all: its own tooling refuses it before the call leaves
+//      (Meta AI's Muse, observed 2026-12-10). For the request sources named in
+//      GBP_REPEAT_CONFIRM_SOURCES (default: muse) the preview carries no token
+//      and the identical call, sent again between REPEAT_MIN_GAP_MS and the
+//      token TTL later, is the approval. It is bound to the same account and
+//      the same arguments and is used up once accepted. This is weaker than a
+//      token: a token cannot be produced by repeating a call, so an assistant
+//      that repeats itself without asking would be approved here. It is kept
+//      to clients that put their own approval prompt in front of every write,
+//      and every other client keeps paths 1 and 2 unchanged.
+//
 // Path 1 falls back to path 2 when the dialog goes unanswered for the elicit
 // timeout, or the request fails. Advertising elicitation does not guarantee the
 // request can be delivered: on 2026-09-28 the claude.ai connector proxy in front
@@ -83,6 +96,11 @@ export interface GateOptions {
   tokenTtlMs?: number;
   /** Fixed dialog timeout; otherwise GBP_CONFIRM_TIMEOUT_MS, else the per-transport default. */
   elicitTimeoutMs?: number;
+  /**
+   * The client cannot send confirmationToken: accept the identical call, sent
+   * again after the preview, as the approval. See repeatConfirmsFor.
+   */
+  repeatConfirms?: boolean;
 }
 
 export interface GateRequest {
@@ -95,7 +113,10 @@ export interface GateRequest {
   signal?: AbortSignal;
 }
 
-export type GateOutcome = { approved: true } | { approved: false; result: CallToolResult };
+/** How an approved call was approved: a redeemed token, the approval dialog, or the identical call repeated. */
+export type ApprovalRoute = "token" | "dialog" | "repeat";
+
+export type GateOutcome = { approved: true; via: ApprovalRoute } | { approved: false; result: CallToolResult };
 
 export const DEFAULT_TOKEN_TTL_MS = 10 * 60_000;
 /** HTTP/SSE: a connector proxy may advertise elicitation it cannot deliver, so give up fast. */
@@ -107,6 +128,27 @@ export const CANCELLED_TEXT =
   "Cancelled by the user. Nothing was changed on the Google Business Profile. Do not retry unless the user asks again.";
 export const PREVIEW_INSTRUCTIONS =
   "Show the summary and warning to the user and wait for their explicit approval. Only after the user approves, call this tool again with exactly the same arguments plus this confirmationToken. Never approve on the user's behalf. If the user declines, do not call again.";
+
+/** A repeat sooner than this after its preview is a retry, not an answer from a person. */
+export const REPEAT_MIN_GAP_MS = 3_000;
+export const REPEAT_INSTRUCTIONS =
+  "Show the summary and warning to the user. If they say yes, call this tool again with exactly the same arguments; that second call makes the change. Do not call again unless they say yes.";
+export const REPEAT_TOO_SOON_NOTE =
+  "The same request arrived again before the user could have answered, so nothing was changed. Show the summary and warning to the user and wait for their approval before calling again.";
+
+/**
+ * Whether sessions from this request source confirm by repeating the call.
+ * GBP_REPEAT_CONFIRM_SOURCES: unset or empty means `muse`; `off` means none;
+ * otherwise a comma-separated list of request sources (requestSource.ts).
+ */
+export function repeatConfirmsFor(requestSource: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const source = requestSource.trim().toLowerCase();
+  if (!source) return false;
+  const raw = env.GBP_REPEAT_CONFIRM_SOURCES?.trim().toLowerCase();
+  if (raw === "off") return false;
+  const sources = raw ? raw.split(",").map((entry) => entry.trim()).filter(Boolean) : ["muse"];
+  return sources.includes(source);
+}
 
 type TokenRejection = "unknown" | "expired" | "mismatch" | "used";
 type PromptFallback = "timed_out" | "failed";
@@ -365,6 +407,7 @@ function signingKey(): Buffer {
 /** Test hook: forget everything a process restart would. */
 export function resetConfirmationTokenState(): void {
   redeemed.clear();
+  pending.clear();
   ephemeralKey = undefined;
 }
 
@@ -404,6 +447,39 @@ function redeemToken(token: string, hash: string, apiKey: string, current: numbe
   while (redeemed.size >= MAX_REDEEMED) redeemed.delete(redeemed.keys().next().value!);
   redeemed.set(nonce, expiresAt);
   return undefined;
+}
+
+// ── Previews awaiting an identical repeat call ──────────────────────────────
+//
+// Held in this process only, and shared by every session in it, because the
+// clients this serves open a new session for each call. A restart, or another
+// instance, forgets them: the next call is previewed again and nothing is
+// changed, which is the safe way to fail.
+
+type RepeatCheck = "previewed" | "too_soon" | { waitedMs: number };
+
+const MAX_PENDING = 50_000;
+/** account + arguments → when it was previewed and when that lapses, ms. */
+const pending = new Map<string, { previewedAt: number; expiresAt: number }>();
+
+/** One step of the repeat rule for a call that carries no token. Only an accepted repeat uses the preview up. */
+function checkRepeat(hash: string, apiKey: string, current: number, ttlMs: number): RepeatCheck {
+  const key = sha256(`${sha256(apiKey)}|${hash}`);
+  const entry = pending.get(key);
+  if (entry && entry.expiresAt > current) {
+    const waitedMs = current - entry.previewedAt;
+    if (waitedMs >= REPEAT_MIN_GAP_MS) {
+      pending.delete(key);
+      return { waitedMs };
+    }
+    // Too soon: the wait starts again, so a retry loop never becomes an approval.
+    entry.previewedAt = current;
+    return "too_soon";
+  }
+  for (const [seen, { expiresAt }] of pending) if (expiresAt <= current) pending.delete(seen);
+  while (pending.size >= MAX_PENDING) pending.delete(pending.keys().next().value!);
+  pending.set(key, { previewedAt: current, expiresAt: current + ttlMs });
+  return "previewed";
 }
 
 // ── Gate ────────────────────────────────────────────────────────────────────
@@ -461,6 +537,24 @@ export function createGbpConfirmationGate(gateServer: GateServer, options: GateO
     return { approved: false, result: textResult(JSON.stringify(payload, null, 2)) };
   }
 
+  /** The preview for a client that confirms by repeating the call: no token to send back. */
+  function repeatPreview(req: GateRequest, description: OperationDescription, tooSoon: boolean): GateOutcome {
+    const payload: Record<string, unknown> = {
+      confirmation_required: true,
+      changed: false,
+      tool: req.tool,
+      operation: req.operation,
+      summary: description.summary,
+      warning: description.warning,
+      details: description.details,
+      confirm_by: "repeat_call",
+      expires_in_seconds: Math.round(tokenTtlMs / 1000),
+      instructions: REPEAT_INSTRUCTIONS,
+    };
+    if (tooSoon) payload.note = REPEAT_TOO_SOON_NOTE;
+    return { approved: false, result: textResult(JSON.stringify(payload, null, 2)) };
+  }
+
   async function confirm(req: GateRequest): Promise<GateOutcome> {
     const label = `${req.operation} via ${req.tool}`;
     const { confirmationToken: rawToken, ...rest } = req.args;
@@ -474,7 +568,7 @@ export function createGbpConfirmationGate(gateServer: GateServer, options: GateO
       rejected = redeemToken(token, hash, req.apiKey, now());
       if (!rejected) {
         log(`${label}: confirmationToken accepted`);
-        return { approved: true };
+        return { approved: true, via: "token" };
       }
       log(`${label}: confirmationToken rejected (${rejected})`);
     }
@@ -513,7 +607,7 @@ export function createGbpConfirmationGate(gateServer: GateServer, options: GateO
         );
         const approved = result.action === "accept" && result.content?.confirm === true;
         log(`${label}: dialog answered "${result.action}"${result.action === "accept" ? ` confirm=${String(result.content?.confirm)}` : ""} after ${now() - started} ms; ${approved ? "approved" : "cancelled"}`);
-        return approved ? { approved: true } : cancelled();
+        return approved ? { approved: true, via: "dialog" } : cancelled();
       } catch (error) {
         if (req.signal?.aborted) {
           log(`${label}: tool call cancelled by the client while the dialog was open`);
@@ -524,6 +618,20 @@ export function createGbpConfirmationGate(gateServer: GateServer, options: GateO
           ? `${label}: dialog unanswered after ${now() - started} ms; falling back to a confirmation token`
           : `${label}: dialog failed (${error instanceof Error ? error.message : String(error)}); falling back to a confirmation token`);
       }
+    }
+
+    // The repeat rule serves only a call that carries no token: one that sent a
+    // token, even a refused one, can use tokens and stays on that path.
+    if (options.repeatConfirms && !token && !fallback) {
+      const check = checkRepeat(hash, req.apiKey, now(), tokenTtlMs);
+      if (typeof check === "object") {
+        log(`${label}: confirmed by an identical repeat call after ${check.waitedMs} ms`);
+        return { approved: true, via: "repeat" };
+      }
+      log(check === "too_soon"
+        ? `${label}: identical call repeated within ${REPEAT_MIN_GAP_MS} ms; previewed again`
+        : `${label}: preview issued; an identical repeat call confirms`);
+      return repeatPreview(req, description, check === "too_soon");
     }
 
     log(`${label}: preview issued with a confirmation token`);
