@@ -71,3 +71,12 @@ test("npm ships the plugin folder", () => {
   expect(files).toContain("plugins");
   for (const old of ["skills", ".mcp.json", ".claude-plugin"]) expect(files).not.toContain(old);
 });
+
+test("the npm package names its registry entry", () => {
+  // The MCP Registry reads mcpName from the published package and requires it
+  // to equal the server name in the registry entry. It is hard to change once
+  // a version carrying it is published.
+  const pkg = readJson("package.json");
+  expect(pkg.mcpName).toBe("com.localfalcon/mcp");
+  expect(pkg.name).toBe("@local-falcon/mcp");
+});
