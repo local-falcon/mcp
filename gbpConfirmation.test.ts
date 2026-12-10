@@ -29,7 +29,7 @@ mock.module("node-fetch", () => ({
 }));
 const { getServer } = await import("./server");
 const { runWithRequestSource } = await import("./requestSource");
-const { createGbpConfirmationGate, describeGbpOperation, stableStringify, isRemoteTransport, CANCELLED_TEXT, DEFAULT_LOCAL_ELICIT_TIMEOUT_MS, DEFAULT_REMOTE_ELICIT_TIMEOUT_MS } = await import("./gbpConfirmation");
+const { createGbpConfirmationGate, describeGbpOperation, profileFieldWipe, stableStringify, isRemoteTransport, CANCELLED_TEXT, DEFAULT_LOCAL_ELICIT_TIMEOUT_MS, DEFAULT_REMOTE_ELICIT_TIMEOUT_MS } = await import("./gbpConfirmation");
 
 type ElicitHandler = (params: any) => ElicitResult | Promise<ElicitResult>;
 const active: Array<{ client: Client; server: ReturnType<typeof getServer> }> = [];
@@ -93,7 +93,45 @@ const UNGATED: Array<{ name: string; args: Record<string, unknown>; endpoint: st
   { name: "manageLocalFalconGbpServices", args: { action: "add", placeId: PLACE, services: [{ name: "Roof repair" }] }, endpoint: "add-services" },
   { name: "manageLocalFalconGbpServices", args: { action: "remove", placeId: PLACE, names: ["Roof repair"] }, endpoint: "remove-services" },
   { name: "updateLocalFalconGbpProfile", args: { action: "status", placeId: PLACE, status: "CLOSED_TEMPORARILY" }, endpoint: "update-status" },
-  { name: "updateLocalFalconGbpProfile", args: { action: "hours", placeId: PLACE, clear: "special" }, endpoint: "update-hours" },
+  { name: "updateLocalFalconGbpProfile", args: { action: "hours", placeId: PLACE, regular: [{ open_day: "MONDAY", open_time: "09:00", close_day: "MONDAY", close_time: "17:00" }] }, endpoint: "update-hours" },
+];
+
+// Every clear and every wholesale replace on the profile tool asks for approval,
+// on action 'details' and on action 'hours'. The API has no literal token for
+// these, so nothing named `confirm` goes on the wire.
+const REGULAR = [{ open_day: "MONDAY", open_time: "09:00", close_day: "MONDAY", close_time: "17:00" }];
+const SPECIAL = [{ date: "2026-12-25", closed: true }];
+const SERVICE_ITEMS = [
+  { freeFormServiceItem: { category: "gcid:roofing_contractor", label: { displayName: "Roof repair" } } },
+  { structuredServiceItem: { serviceTypeId: "job_type_id:gutter_cleaning" } },
+];
+const CATEGORIES = { primaryCategory: { name: "categories/gcid:roofing_contractor" } };
+const ERASE = `Erase from the Google Business Profile ${PLACE}: `;
+const REPLACE = `Replace the whole value of these fields on the Google Business Profile ${PLACE}: `;
+
+const WIPES: Array<{ label: string; args: Record<string, unknown>; endpoint: string; summary: string; warning?: string[]; sent: Record<string, string> }> = [
+  { label: "details + clear 'serviceItems'", args: { action: "details", placeId: PLACE, clear: "serviceItems" }, endpoint: "update-location",
+    summary: `${ERASE}serviceItems.`, warning: ["This is the ENTIRE service list."], sent: { clear: "serviceItems" } },
+  { label: "details + replace 'categories, serviceItems' (several fields, with spaces)", args: { action: "details", placeId: PLACE, updates: { categories: CATEGORIES, serviceItems: SERVICE_ITEMS }, replace: "categories, serviceItems" }, endpoint: "update-location",
+    summary: `${REPLACE}categories, serviceItems.`, warning: ["This is the ENTIRE service list.", "This changes the profile's categories."],
+    sent: { replace: "categories, serviceItems", "updates[serviceItems][0][freeFormServiceItem][label][displayName]": "Roof repair" } },
+  { label: "details + clear 'labels'", args: { action: "details", placeId: PLACE, clear: "labels" }, endpoint: "update-location",
+    summary: `${ERASE}labels.`, sent: { clear: "labels" } },
+  { label: "details + replace 'phoneNumbers'", args: { action: "details", placeId: PLACE, updates: { phoneNumbers: { primaryPhone: "+1 555 0100" } }, replace: "phoneNumbers" }, endpoint: "update-location",
+    summary: `${REPLACE}phoneNumbers.`, sent: { replace: "phoneNumbers", "updates[phoneNumbers][primaryPhone]": "+1 555 0100" } },
+  { label: "hours + clear 'regular'", args: { action: "hours", placeId: PLACE, clear: "regular" }, endpoint: "update-hours",
+    summary: `${ERASE}regular hours.`, sent: { clear: "regular" } },
+  { label: "hours + replace 'special' with special given", args: { action: "hours", placeId: PLACE, special: SPECIAL, replace: "special" }, endpoint: "update-hours",
+    summary: `${REPLACE}special hours.`, sent: { replace: "special", "special[0][date]": "2026-12-25" } },
+];
+
+const NOT_WIPES: Array<{ label: string; args: Record<string, unknown>; endpoint: string }> = [
+  { label: "details + updates { title }", args: { action: "details", placeId: PLACE, updates: { title: "New name" } }, endpoint: "update-location" },
+  { label: "details + updates { phoneNumbers } with no replace", args: { action: "details", placeId: PLACE, updates: { phoneNumbers: { primaryPhone: "+1 555 0100" } } }, endpoint: "update-location" },
+  { label: "details + updates { serviceItems } with no replace", args: { action: "details", placeId: PLACE, updates: { serviceItems: SERVICE_ITEMS } }, endpoint: "update-location" },
+  { label: "details + clear '' and replace ' , '", args: { action: "details", placeId: PLACE, updates: { title: "New name" }, clear: "", replace: " , " }, endpoint: "update-location" },
+  { label: "hours + regular with no clear or replace", args: { action: "hours", placeId: PLACE, regular: REGULAR }, endpoint: "update-hours" },
+  { label: "hours + regular with clear '' and replace ' , '", args: { action: "hours", placeId: PLACE, regular: REGULAR, clear: "", replace: " , " }, endpoint: "update-hours" },
 ];
 
 describe("clients that support form elicitation get a hard human gate", () => {
@@ -198,6 +236,42 @@ describe("clients that support form elicitation get a hard human gate", () => {
       expect(textOf(result)).not.toContain("confirmation_required");
     });
   }
+
+  for (const { label, args, endpoint, summary, warning, sent } of WIPES) {
+    test(`${label} is gated: nothing is sent before the dialog is accepted, one request after, none on decline`, async () => {
+      const seen: Array<{ message: string; sentSoFar: number }> = [];
+      const approving = await connect("normal", { capability: { form: {} }, handler: (params) => { seen.push({ message: params.message, sentSoFar: requests.length }); return accept(); } });
+      const result: any = await approving.callTool({ name: "updateLocalFalconGbpProfile", arguments: args });
+      expect(seen).toHaveLength(1);
+      expect(seen[0].sentSoFar).toBe(0);
+      expect(seen[0].message).toContain(summary);
+      for (const fragment of warning ?? []) expect(seen[0].message).toContain(fragment);
+      expect(requests).toHaveLength(1);
+      expect(requests[0].url).toContain(`/gbp/${endpoint}/`);
+      expect(requests[0].fields).toMatchObject(sent);
+      expect(requests[0].fields.confirm).toBeUndefined();
+      expect(result.isError).toBeUndefined();
+      expect(payload(result)).toEqual({ success: true });
+
+      requests.length = 0;
+      const declining = await connect("normal", { capability: { form: {} }, handler: () => ({ action: "decline" }) });
+      const refused: any = await declining.callTool({ name: "updateLocalFalconGbpProfile", arguments: args });
+      expect(requests).toHaveLength(0);
+      expect(textOf(refused)).toBe(CANCELLED_TEXT);
+    });
+  }
+
+  for (const { label, args, endpoint } of NOT_WIPES) {
+    test(`${label} is not gated and never prompts`, async () => {
+      let invoked = 0;
+      const client = await connect("normal", { capability: { form: {} }, handler: () => { invoked++; return accept(); } });
+      const result: any = await client.callTool({ name: "updateLocalFalconGbpProfile", arguments: args });
+      expect(invoked).toBe(0);
+      expect(requests).toHaveLength(1);
+      expect(requests[0].url).toContain(`/gbp/${endpoint}/`);
+      expect(textOf(result)).not.toContain("confirmation_required");
+    });
+  }
 });
 
 describe("clients without elicitation get a preview and an argument-bound token", () => {
@@ -265,6 +339,57 @@ describe("clients without elicitation get a preview and an argument-bound token"
       expect(requests[0].fields.confirm).toBe(operation);
     });
   }
+
+  for (const { label, args, endpoint, summary, warning, sent } of WIPES) {
+    test(`${label} is gated: a preview first, then the identical call plus the token sends one request`, async () => {
+      const client = await connect("normal");
+      const first: any = await client.callTool({ name: "updateLocalFalconGbpProfile", arguments: args });
+      const preview = payload(first);
+      expect(preview).toMatchObject({ confirmation_required: true, changed: false, tool: "updateLocalFalconGbpProfile", operation: "CLEAR_OR_REPLACE_FIELDS" });
+      expect(preview.summary).toContain(summary);
+      expect(preview.warning).toContain("A cleared field is emptied. A replaced field keeps only what is sent in this call; anything else in it is removed.");
+      for (const fragment of warning ?? []) expect(preview.warning).toContain(fragment);
+      expect(preview.details).toMatchObject({ placeId: PLACE, action: args.action });
+      expect(first.isError).toBeUndefined();
+      expect(requests).toHaveLength(0);
+
+      const second: any = await client.callTool({ name: "updateLocalFalconGbpProfile", arguments: { ...args, confirmationToken: preview.confirmationToken } });
+      expect(requests).toHaveLength(1);
+      expect(requests[0].url).toContain(`/gbp/${endpoint}/`);
+      expect(requests[0].fields).toMatchObject(sent);
+      expect(requests[0].fields.confirm).toBeUndefined();
+      expect(payload(second)).toEqual({ success: true });
+    });
+  }
+
+  test("a token for one clear cannot release a different clear or replace", async () => {
+    const client = await connect("normal");
+    const preview = payload(await client.callTool({ name: "updateLocalFalconGbpProfile", arguments: { action: "details", placeId: PLACE, clear: "labels" } }));
+    const widened = payload(await client.callTool({ name: "updateLocalFalconGbpProfile", arguments: { action: "details", placeId: PLACE, clear: "labels, serviceItems", confirmationToken: preview.confirmationToken } }));
+    expect(widened.previous_token).toBe("mismatch");
+    expect(widened.summary).toContain("labels, serviceItems");
+    expect(requests).toHaveLength(0);
+  });
+
+  test("the ChatGPT profile passes every clear and replace preview through with no isError", async () => {
+    const client = await connect("chatgpt");
+    for (const { label, args, summary } of WIPES) {
+      const first: any = await client.callTool({ name: "updateLocalFalconGbpProfile", arguments: args });
+      const preview = payload(first);
+      expect(preview.confirmation_required, label).toBe(true);
+      expect(preview.operation, label).toBe("CLEAR_OR_REPLACE_FIELDS");
+      expect(preview.summary, label).toContain(summary);
+      expect(first.isError, label).toBeUndefined();
+      expect(`${preview.summary} ${preview.warning}`, label).not.toMatch(/purchas|upgrade|pricing|checkout|recharge|\bplan/i);
+    }
+    expect(requests).toHaveLength(0);
+    const cleared = WIPES[0];
+    const preview = payload(await client.callTool({ name: "updateLocalFalconGbpProfile", arguments: cleared.args }));
+    const second: any = await client.callTool({ name: "updateLocalFalconGbpProfile", arguments: { ...cleared.args, confirmationToken: preview.confirmationToken } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].fields.clear).toBe("serviceItems");
+    expect(second.isError).toBeUndefined();
+  });
 
   test("the ChatGPT profile passes the preview through unchanged and completes the token path", async () => {
     const client = await connect("chatgpt");
@@ -405,6 +530,24 @@ describe("gate internals", () => {
     expect(stableStringify({ flag: false, zero: 0 })).toBe('{"flag":false,"zero":0}');
   });
 
+  test("profileFieldWipe reads the clear and replace lists on details and hours only", () => {
+    const cases: Array<[Record<string, unknown>, { clear: string[]; replace: string[] } | undefined]> = [
+      [{ action: "details", clear: "serviceItems" }, { clear: ["serviceItems"], replace: [] }],
+      [{ action: "details", replace: "categories, serviceItems" }, { clear: [], replace: ["categories", "serviceItems"] }],
+      [{ action: "details", clear: " labels ,, labels ", replace: "phoneNumbers" }, { clear: ["labels"], replace: ["phoneNumbers"] }],
+      [{ action: "hours", clear: "regular,special" }, { clear: ["regular", "special"], replace: [] }],
+      [{ action: "hours", replace: " special " }, { clear: [], replace: ["special"] }],
+      [{ action: "details", updates: { title: "x" } }, undefined],
+      [{ action: "details", clear: "", replace: " , " }, undefined],
+      [{ action: "details", clear: null, replace: undefined }, undefined],
+      [{ action: "hours", regular: REGULAR }, undefined],
+      [{ action: "status", clear: "serviceItems" }, undefined],
+      [{ action: "attributes", replace: "serviceItems" }, undefined],
+      [{ clear: "serviceItems" }, undefined],
+    ];
+    for (const [args, expected] of cases) expect(profileFieldWipe(args), JSON.stringify(args)).toEqual(expected as any);
+  });
+
   test("every operation is described from its arguments with an irreversibility warning", () => {
     const many = Array.from({ length: 12 }, (_, i) => ({ name: `Service ${i + 1}` }));
     const cases: Array<[GbpConfirmOperation, Record<string, unknown>, string[]]> = [
@@ -422,6 +565,35 @@ describe("gate internals", () => {
       expect(description.warning.length, operation).toBeGreaterThan(10);
       expect(description.details.placeId).toBe(PLACE);
     }
+    const wipes: Array<[Record<string, unknown>, string[], string[]]> = [
+      [{ action: "details", placeId: PLACE, clear: "serviceItems" }, [`${ERASE}serviceItems.`], ["This is the ENTIRE service list."]],
+      [{ action: "details", placeId: PLACE, updates: { categories: CATEGORIES, serviceItems: SERVICE_ITEMS }, replace: "categories, serviceItems" }, [`${REPLACE}categories, serviceItems.`], ["This is the ENTIRE service list.", "This changes the profile's categories."]],
+      [{ action: "hours", placeId: PLACE, special: SPECIAL, clear: "regular", replace: "special" }, [`${ERASE}regular hours.`, `${REPLACE}special hours.`], []],
+    ];
+    for (const [args, summary, warning] of wipes) {
+      const description = describeGbpOperation("CLEAR_OR_REPLACE_FIELDS", args);
+      for (const fragment of summary) expect(description.summary).toContain(fragment);
+      expect(description.warning).toStartWith("A cleared field is emptied. A replaced field keeps only what is sent in this call; anything else in it is removed.");
+      for (const fragment of warning) expect(description.warning).toContain(fragment);
+      expect(description.details.placeId).toBe(PLACE);
+      expect(description.details.action).toBe(args.action);
+    }
+    expect(describeGbpOperation("CLEAR_OR_REPLACE_FIELDS", { action: "details", placeId: PLACE, clear: "labels" }).warning).not.toMatch(/service list|categories/);
+    expect(describeGbpOperation("CLEAR_OR_REPLACE_FIELDS", wipes[1][0]).details).toEqual({
+      placeId: PLACE, action: "details", clear: [], replace: ["categories", "serviceItems"],
+      values: { categories: CATEGORIES, serviceItems: SERVICE_ITEMS },
+    });
+    expect(describeGbpOperation("CLEAR_OR_REPLACE_FIELDS", wipes[2][0]).details).toEqual({
+      placeId: PLACE, action: "hours", clear: ["regular"], replace: ["special"], values: { special: SPECIAL },
+    });
+    // Ordinary edits riding in the same call are named, so the approval covers what is sent.
+    expect(describeGbpOperation("CLEAR_OR_REPLACE_FIELDS", { action: "details", placeId: PLACE, updates: { title: "New name", categories: CATEGORIES }, clear: "labels", replace: "categories" }).summary)
+      .toBe(`${ERASE}labels. ${REPLACE}categories. The same call also updates: title.`);
+    expect(describeGbpOperation("CLEAR_OR_REPLACE_FIELDS", { action: "hours", placeId: PLACE, regular: REGULAR, clear: "special" }).summary)
+      .toBe(`${ERASE}special hours. The same call also updates: regular hours.`);
+    // A value that puts nothing on the wire is not announced as an update.
+    expect(describeGbpOperation("CLEAR_OR_REPLACE_FIELDS", { action: "hours", placeId: PLACE, regular: [], special: null, clear: "special" }).summary)
+      .toBe(`${ERASE}special hours.`);
     expect(describeGbpOperation("REPLACE_SERVICES", { placeId: PLACE, services: many }).summary).not.toContain("Service 11");
     expect(describeGbpOperation("SET_ATTRIBUTES", { placeId: PLACE, attributes: [] }).warning).toContain("issue #40");
   });
