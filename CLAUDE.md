@@ -16,7 +16,7 @@ This is the **Local Falcon MCP Server** (`@local-falcon/mcp`), a Model Context P
 index.ts          → Entry point. Transport selection (STDIO, SSE, HTTP), session management, OAuth 2.1
 server.ts         → MCP tool registrations. Exports getServer() with session-selected tool registration
 localfalcon.ts    → API client layer. All fetch functions, rate limiting, retry logic, timeout handling
-gbpConfirmation.ts → Human approval gate for the seven destructive GBP writes (elicitation, else preview → single-use token)
+gbpConfirmation.ts → Human approval gate for the eight destructive GBP writes (elicitation, else preview → single-use token)
 oauth/            → OAuth 2.1 authorization server (routes, provider, config, state/client stores)
 ```
 
@@ -296,7 +296,19 @@ calls (`DELETE_POST`, `DELETE_MEDIA`, `DELETE_LINK`, `DELETE_REPLY`, `REPLACE_SE
 these — they are a wire-format detail, and asking the model for them would let a delete be
 half-specified — but on their own they left the model able to satisfy the API's gate with
 no human involved. `gbpConfirmation.ts` therefore enforces approval for exactly those seven
-operations before the client-layer call is made:
+operations, and for an eighth that the API has no token for, before the client-layer call is
+made.
+
+The eighth is `CLEAR_OR_REPLACE_FIELDS`, enforced by this server only. On
+`updateLocalFalconGbpProfile` with action `details` or `hours`, a field named in `clear` is
+erased and a field named in `replace` is written wholesale (anything in it that is not sent is
+removed). A call whose `clear` or `replace` names at least one field passes the gate before any
+request is sent; `profileFieldWipe()` reads the two lists (comma-separated, trimmed, empty
+entries ignored). That covers every service-list and category change made through this tool,
+because the backend refuses to change `serviceItems` or `categories` unless `replace` names
+them. A `details` or `hours` call with neither parameter is an ordinary merge edit and is not
+gated. `REPLACE_SERVICES` on `manageLocalFalconGbpServices` is unchanged.
+
 
 | Client | Gate |
 |---|---|
@@ -313,7 +325,8 @@ transports and 45 s on STDIO; `GBP_CONFIRM_TIMEOUT_MS` overrides both. Each sess
 negotiated `elicitation` capability is logged at initialize (`[session] initialized by …`)
 and every gate decision as `[gbp-confirm] …`, so two clients that behave differently can be
 compared from the logs. Ungated actions (create, update, reply, add/remove services,
-OPEN/CLOSED_TEMPORARILY) run as before.
+OPEN/CLOSED_TEMPORARILY, and profile detail or hours edits with no `clear` or `replace`) run as
+before.
 
 **camelCase exception.** `getLocalFalconGbpProfile` and `getLocalFalconGbpGoogleUpdates`
 return Google's own resource unchanged, so their response fields are camelCase. Every
@@ -497,6 +510,15 @@ body; its `parameters` response field echoes what it received.
 
 Pages are returned whole and never trimmed client-side, because any rows past `limit` would
 be skipped by the `next_token`.
+
+**Reviews (`listLocalFalconGbpReviews`).** `gbp/reviews` returns at most 50 reviews per location
+whatever `limit` asks for (the schema still accepts 1 to 100 and the value is sent as given),
+and a `next_token` works only with a single Place ID. `withReviewPaging()` (`gbpResults.ts`)
+adds response data so a page is not taken for the whole list: each location that has a
+`next_token` gains a `note` (reviews shown, the profile's total, how to get the next page), and
+a requested `limit` above 50 adds `data.page_size_note`. `total_reviews` is the profile's total,
+not the total after a rating or unanswered filter, so the note never says "N of M". A reply with
+nothing to add is returned as it came.
 
 ## Memory Budget
 
@@ -819,6 +841,14 @@ ChatGPT-facing Local Falcon failures are normalized for both non-2xx responses a
 **A refusal is always an error.** Every case below returns `isError`, and `gbpRequest` throws for
 every refusal: the six Business Profile write tools return what it returns after the approval gate
 has passed, so a normal result would make a refused edit look done.
+
+One refusal arrives inside a successful reply. `gbp/reply-review` answers HTTP 200 with
+`success: true` even when replies were refused; the outcome is in `data.failed` and
+`data.results`. `replyOutcomeResult()` (`gbpResults.ts`) turns any reply with `data.failed`
+above 0 into an error on both profiles. Its first lines give the counts, the review IDs that
+were posted (they are live and must not be sent again) and, for each one that was not, a reason
+taken from the entry's `error` code, never from its `message`. The upstream JSON follows after
+a blank line. A fully posted call returns the JSON exactly as before.
 
 **Error text is load-bearing.** `isRetryableError` (`localfalcon.ts`) and the heatmap's
 `isPermissionError` (`ui/geogrid-heatmap/report-loader.ts`) match on message wording. Change
