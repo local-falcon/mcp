@@ -689,8 +689,8 @@ describe("ChatGPT Business Profile not-linked refusals", () => {
   // When LF.api sends a link that connects a Google account (`gbp_connect_url`),
   // the three refusals a Google account can fix end with it.
   const CONNECT_URL = "https://app.localfalcon.com/oauth-v2/connect?t=abc123.1765400000.0f0f0f";
-  const ADD_SENTENCE = `If the user manages it with a different Google account, they can add that account without leaving the chat: give them this link, which opens Google's own screen and connects the account to this Local Falcon account: ${CONNECT_URL}`;
-  const RENEW_SENTENCE = `The user can renew it without leaving the chat: give them this link, which opens Google's own screen, and ask them to choose the same Google account: ${CONNECT_URL}`;
+  const ADD_SENTENCE = `If the user manages it with a different Google account, they can add that account without leaving the chat: give them this link, which leads to Google's own screen and connects the account to this Local Falcon account: ${CONNECT_URL}`;
+  const RENEW_SENTENCE = `The user can renew it without leaving the chat: give them this link, which leads to Google's own screen, and ask them to choose the same Google account: ${CONNECT_URL}`;
   const RENEW_NEEDED = "Local Falcon's access to this account's Google Business Profiles needs to be renewed.";
   const refuseWithLink = (status: string | undefined, gbp_connect_url: unknown) => {
     refuse(status);

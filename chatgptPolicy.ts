@@ -81,9 +81,9 @@ const GBP_INVALID_PLACE_ID = "That isn't a valid Google Place ID. Use a Place ID
 const GBP_RENEW_NEEDED = "Local Falcon's access to this account's Google Business Profiles needs to be renewed.";
 // Two sentences, because the fix differs: another Google account is added, an existing one is renewed.
 const gbpAddAccountSentence = (url: string): string =>
-  `If the user manages it with a different Google account, they can add that account without leaving the chat: give them this link, which opens Google's own screen and connects the account to this Local Falcon account: ${url}`;
+  `If the user manages it with a different Google account, they can add that account without leaving the chat: give them this link, which leads to Google's own screen and connects the account to this Local Falcon account: ${url}`;
 const gbpRenewAccessSentence = (url: string): string =>
-  `The user can renew it without leaving the chat: give them this link, which opens Google's own screen, and ask them to choose the same Google account: ${url}`;
+  `The user can renew it without leaving the chat: give them this link, which leads to Google's own screen, and ask them to choose the same Google account: ${url}`;
 
 /**
  * LF.api's refusal of a Business Profile call on a place the connected Google
