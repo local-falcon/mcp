@@ -11,7 +11,7 @@ const requests: Recorded[] = [];
 
 const CONNECT_URL = "https://app.localfalcon.com/oauth-v2/connect?t=abc123.1765400000.0f0f0f";
 const HOW =
-  "Only bring this up when the user asks to add or connect a Google account, asks why a listing of theirs is missing, or a Business Profile tool was refused for lack of access. Then give the user connect_url instead of describing steps in the Local Falcon web app. It opens Google's own screen; the account they choose is connected to this same Local Falcon account and its Business Profiles are imported within a few minutes. They do not need to log in to Local Falcon or disconnect anything. Afterwards, list the saved locations to see what was imported.";
+  "Only bring this up when the user asks to add or connect a Google account, asks why a listing of theirs is missing, or a Business Profile tool was refused for lack of access. Then give the user connect_url instead of describing steps in the Local Falcon web app. It opens Google's own screen; the account they choose is connected to this same Local Falcon account and its Business Profiles are imported within a few minutes. They do not need to disconnect anything. The first time they add a new Google account from a browser, the page may ask them to confirm that the Local Falcon account is theirs. Afterwards, list the saved locations to see what was imported.";
 
 const LINK_OK: Reply = {
   status: 200,
@@ -122,6 +122,15 @@ async function call(name: string, args: Record<string, unknown> = {}, profile: "
 }
 
 const linkCalls = () => requests.filter((r) => r.url.pathname === "/v2/google-connect/");
+
+/**
+ * The account and article tools ask for the link while their own call is still out, and do
+ * not wait for it when that call fails. Let it land inside the test that caused it, so it
+ * is never counted by the next one (the shared rate limiter can hold it back a moment).
+ */
+async function linkCallLanded() {
+  for (let i = 0; i < 300 && linkCalls().length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+}
 const timedOut = () => Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
 
 describe("isConnectUrl", () => {
@@ -357,6 +366,7 @@ describe("viewLocalFalconAccountInformation", () => {
     expect(result.isError).toBe(true);
     expect(text).toContain("Authentication failed. Check your API key.");
     expect(text).not.toContain("oauth-v2/connect");
+    await linkCallLanded();
   });
 });
 
@@ -416,6 +426,7 @@ describe("Knowledge Base article", () => {
     const { result, text } = await call("getLocalFalconKnowledgeBaseArticle", { articleId: "35" });
     expect(result.isError).toBe(true);
     expect(text).not.toContain("oauth-v2/connect");
+    await linkCallLanded();
   });
 });
 
