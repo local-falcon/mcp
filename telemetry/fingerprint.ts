@@ -31,6 +31,24 @@ export function bearerToken(header: string | string[] | undefined): string | und
 
 const SECRET_HEADER = /authorization|cookie|api[-_]?key|token|secret|password/i;
 
+const CONNECT_LINK = /(oauth-v2\/connect\?t=)[A-Za-z0-9._~%-]+/g;
+const CONNECT_LINK_MARK = "oauth-v2/connect?t=";
+
+/**
+ * Replaces the signed part of a "connect a Google account" link with "[redacted]".
+ * The link works for 30 minutes for whoever holds it, so the recorder keeps the fact
+ * that one was sent and never the link itself.
+ */
+export function redactConnectLinks(text: string): string {
+  return text.includes(CONNECT_LINK_MARK) ? text.replace(CONNECT_LINK, "$1[redacted]") : text;
+}
+
+/** The same, for a body that may be a Buffer. Bodies without a link are returned untouched. */
+export function redactConnectLinksInBody(data: string | Buffer): string | Buffer {
+  if (typeof data === "string") return redactConnectLinks(data);
+  return data.includes(CONNECT_LINK_MARK) ? Buffer.from(redactConnectLinks(data.toString("utf8")), "utf8") : data;
+}
+
 /** Copies headers, replacing anything credential-shaped with "fp:<fingerprint>". */
 export function redactHeaders(
   headers: Headers | Record<string, string | string[] | undefined> | undefined,

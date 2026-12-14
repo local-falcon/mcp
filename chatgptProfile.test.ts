@@ -686,6 +686,78 @@ describe("ChatGPT Business Profile not-linked refusals", () => {
     }
   });
 
+  // When LF.api sends a link that connects a Google account (`gbp_connect_url`),
+  // the three refusals a Google account can fix end with it.
+  const CONNECT_URL = "https://app.localfalcon.com/oauth-v2/connect?t=abc123.1765400000.0f0f0f";
+  const ADD_SENTENCE = `If the user manages it with a different Google account, they can add that account without leaving the chat: give them this link, which leads to Google's own screen and connects the account to this Local Falcon account: ${CONNECT_URL}`;
+  const RENEW_SENTENCE = `The user can renew it without leaving the chat: give them this link, which leads to Google's own screen, and ask them to choose the same Google account: ${CONNECT_URL}`;
+  const RENEW_NEEDED = "Local Falcon's access to this account's Google Business Profiles needs to be renewed.";
+  const refuseWithLink = (status: string | undefined, gbp_connect_url: unknown) => {
+    refuse(status);
+    responseBody = { ...(responseBody as object), gbp_connect_url };
+  };
+  const linked: Array<[string, string]> = [
+    ["not_managed", `${NOT_CONNECTED} ${ADD_SENTENCE}`],
+    ["no_permission", `${RENEW_NEEDED} ${RENEW_SENTENCE}`],
+    ["reauth", `${RENEW_NEEDED} ${RENEW_SENTENCE}`],
+  ];
+
+  for (const [status, want] of linked) {
+    test(`${status} with a connect link ends with the link and drops the reconnect advice`, async () => {
+      const client = await connect("chatgpt");
+      refuseWithLink(status, CONNECT_URL);
+      const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+      expect(result.isError).toBe(true);
+      const text = textOf(result);
+      expect(text).toBe(want);
+      expect(text.endsWith(CONNECT_URL)).toBe(true);
+      expect(text).not.toContain("Reconnect Local Falcon in this app");
+      expect(text.replace(CONNECT_URL, "")).not.toMatch(/plan|pricing|upgrade|purchase/i);
+      expect(requests).toHaveLength(1);
+    });
+  }
+
+  const todays: Array<[string, string]> = [["not_managed", NOT_CONNECTED], ["no_permission", RENEW], ["reauth", RENEW]];
+  const notLinks: Array<[string, unknown]> = [
+    ["another host", "https://evil.example/oauth-v2/connect?t=abc"],
+    ["a look-alike host", "https://app.localfalcon.com.evil.example/oauth-v2/connect?t=abc"],
+    ["plain http", "http://app.localfalcon.com/oauth-v2/connect?t=abc"],
+    ["another path", "https://app.localfalcon.com/billing/purchase-credits"],
+    ["words after the link", `${CONNECT_URL} then upgrade your plan`],
+    ["an empty string", ""],
+    ["false", false],
+    ["an object", { url: CONNECT_URL }],
+  ];
+  for (const [status, want] of todays) {
+    test(`${status} with a link that is not Local Falcon's connect link returns today's exact text`, async () => {
+      const client = await connect("chatgpt");
+      for (const [name, value] of notLinks) {
+        refuseWithLink(status, value);
+        const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+        expect(result.isError).toBe(true);
+        expect(textOf(result), name).toBe(want);
+      }
+    });
+  }
+
+  test("the other statuses keep their text even when a connect link is sent", async () => {
+    const client = await connect("chatgpt");
+    for (const [status, want] of [["no_google", NOT_CONNECTED], [undefined, NOT_CONNECTED], ["unknown", NOT_CONNECTED], ["importing", IMPORTING], ["invalid_place_id", INVALID_PLACE]] as Array<[string | undefined, string]>) {
+      refuseWithLink(status, CONNECT_URL);
+      const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+      expect(result.isError).toBe(true);
+      expect(textOf(result), String(status)).toBe(want);
+    }
+  });
+
+  test("a connect link on a refusal that is not GBP_NOT_LINKED is ignored", async () => {
+    const client = await connect("chatgpt");
+    responseStatus = 400;
+    responseBody = { code: 400, code_desc: "INVALID_ARGUMENT", success: false, gbp_link_status: "not_managed", gbp_connect_url: CONNECT_URL, message: "Bad metric." };
+    const result = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: "ChIJ-fixture" } });
+    expect(textOf(result)).toBe("Local Falcon could not complete this request. Check the requested parameters and account access.");
+  });
+
   test("a refused write is an error too: ungated, and gated after the token approval", async () => {
     const client = await connect("chatgpt");
     refuse("not_managed");
