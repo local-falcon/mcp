@@ -233,6 +233,12 @@ endings the checkout uses.
 (`image/png`, cached for a day), so no file path is resolved at run time. `logo_uri` in the
 `POST /register` response is `REGISTRATION_LOGO_URI`, a file on the public Local Falcon site.
 
+**Domain verification files.** `index.ts` serves two files that platforms fetch to prove we
+control this host: `/.well-known/openai-apps-challenge` (OpenAI) and
+`/.well-known/muse-challenge/<MUSE_CHALLENGE_TOKEN>` (Muse, `muse-challenge=<token>`). Both are
+plain text, need no sign-in and never redirect. The tokens are public by design, so they are
+hard-coded; `domainChallenges.test.ts` pins both. A new Muse challenge means a new token here.
+
 ## Tool Inventory
 
 Tool names, titles, descriptions and input schemas are what AI apps read, and the live ChatGPT
