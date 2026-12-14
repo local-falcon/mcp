@@ -24,6 +24,7 @@ import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFa
   submitLocalFalconFeedback, listLocalFalconFeedback, getLocalFalconFeedback } from "./localfalcon.js";
 import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreenshots.js";
 import { starterSuggestionFor } from "./starterCampaign.js";
+import { registerStarterPrompts } from "./starterPrompts.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
@@ -343,6 +344,10 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
     };
   });
   for (const uiUri of ["ui://reports/geogrid-heatmap/v1.4.17", "ui://reports/geogrid-heatmap/v1.4.16"]) registerGeogridResource(uiUri);
+
+  // Starter prompts for Claude and other normal-profile clients. ChatGPT
+  // ignores MCP prompts; its starters are in the plugin package.
+  if (profile !== "chatgpt") registerStarterPrompts(server);
 
   // Data points resource — provides full grid data to the heatmap widget
   server.resource(
