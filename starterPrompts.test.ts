@@ -5,7 +5,7 @@ import { getServer } from "./server";
 import { runWithRequestSource } from "./requestSource";
 import { STARTER_PROMPTS } from "./starterPrompts";
 
-// Starter prompts and the widget's older addresses.
+// Starter prompts.
 // Nothing here calls the Local Falcon API.
 const active: Array<{ client: Client; server: ReturnType<typeof getServer> }> = [];
 
@@ -74,33 +74,12 @@ test("no skill files are served as resources on either profile", async () => {
   }
 });
 
-describe("heatmap widget addresses", () => {
-  const widgetUris = (resources: Array<{ uri: string }>) => resources.map(r => r.uri).filter(uri => uri.startsWith(WIDGET)).sort();
-
-  test("the normal profile lists the widget once, at v1.4.17", async () => {
-    const client = await connect("normal");
-    expect(widgetUris((await client.listResources()).resources)).toEqual([`${WIDGET}/v1.4.17`]);
-  });
-
-  test("the ChatGPT profile lists v1.4.16 and v1.4.17 as before", async () => {
-    const client = await connect("chatgpt");
-    expect(widgetUris((await client.listResources()).resources)).toEqual([`${WIDGET}/v1.4.16`, `${WIDGET}/v1.4.17`]);
-  });
-
+test("the widget resources are unchanged on both profiles", async () => {
   for (const profile of ["normal", "chatgpt"] as const) {
-    test(`${profile} profile: every address serves the same widget`, async () => {
-      const client = await connect(profile);
-      const read = async (uri: string) => (await client.readResource({ uri })).contents[0] as any;
-      const current = await read(`${WIDGET}/v1.4.17`);
-      expect(current.text).toContain("<html");
-      for (const uri of [`${WIDGET}/v1.4.16`, WIDGET]) {
-        const older = await read(uri);
-        expect(older.uri).toBe(uri);
-        expect(older.mimeType).toBe("text/html;profile=mcp-app");
-        expect(older.text).toBe(current.text);
-        expect(older._meta).toEqual(current._meta);
-      }
-      await expect(read(`${WIDGET}/v9.9.9`)).rejects.toThrow();
-    });
+    const client = await connect(profile);
+    const listed = (await client.listResources()).resources.map(r => r.uri).filter(uri => uri.startsWith(WIDGET)).sort();
+    expect(listed).toEqual([`${WIDGET}/v1.4.16`, `${WIDGET}/v1.4.17`]);
+    const templates = (await client.listResourceTemplates()).resourceTemplates.map(t => t.uriTemplate);
+    expect(templates).toEqual(["localfalcon://reports/{report_key}/data_points"]);
   }
 });

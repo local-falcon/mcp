@@ -1,8 +1,7 @@
-import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 // Starter prompts (normal profile only; ChatGPT ignores MCP prompts and its
-// starters are in the plugin package), and widget addresses that are served
-// but not listed.
+// starters are in the plugin package).
 
 /** Approved wording (David, 2026-12-14). The text is the one message sent when a user picks the prompt. */
 export const STARTER_PROMPTS = [
@@ -41,14 +40,3 @@ export function registerStarterPrompts(server: McpServer): void {
   }
 }
 
-// ── Widget addresses served but not listed ──────────────────────────────────
-// A template with no variables matches exactly one address. Templates are not
-// part of resources/list, so the widget appears there once.
-export function registerUnlistedWidget(
-  server: McpServer,
-  name: string,
-  uri: string,
-  read: () => Promise<{ contents: Array<Record<string, unknown> & { uri: string }> }>,
-): void {
-  server.registerResource(name, new ResourceTemplate(uri, { list: undefined }), { mimeType: "text/html;profile=mcp-app" }, async () => (await read()) as any);
-}
