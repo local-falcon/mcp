@@ -492,7 +492,7 @@ Profile limits. The reply holds `data.connect_url`, `data.expires_in` (seconds) 
   "connect_url": "https://app.localfalcon.com/oauth-v2/connect?t=…",
   "valid_for_minutes": 30,
   "connected": [{ "email": "…", "added": "…", "locations": 3 }],
-  "how": "To add another Google account, or to give Local Falcon access to Business Profiles on one already connected, give the user connect_url. …"
+  "how": "Only bring this up when the user asks to add or connect a Google account, asks why a listing of theirs is missing, or a Business Profile tool was refused for lack of access. Then give the user connect_url …"
 }
 ```
 
