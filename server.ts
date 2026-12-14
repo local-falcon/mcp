@@ -24,6 +24,7 @@ import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFa
   submitLocalFalconFeedback, listLocalFalconFeedback, getLocalFalconFeedback } from "./localfalcon.js";
 import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreenshots.js";
 import { starterSuggestionFor } from "./starterCampaign.js";
+import { registerStarterPrompts, registerSkillResources, registerUnlistedWidget } from "./promptsAndSkills.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
@@ -282,7 +283,7 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
   );
 
   // Version the changed HTML to refresh host caches; retain the previous URI.
-  const registerGeogridResource = (uiUri: string) => registerAppResource(server, "Geo-Grid Heatmap", uiUri, {}, async () => {
+  const geogridResource = (uiUri: string) => async () => {
     const html = fs.readFileSync(resolveGeogridHtml(), "utf-8");
     return {
       contents: [{
@@ -341,8 +342,28 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
         },
       }],
     };
-  });
-  for (const uiUri of ["ui://reports/geogrid-heatmap/v1.4.17", "ui://reports/geogrid-heatmap/v1.4.16"]) registerGeogridResource(uiUri);
+  };
+  // v1.4.17 is the current address (getLocalFalconReport points to it). Older
+  // addresses stay readable because some clients keep a stored copy of the tool
+  // list that still names them, and a failed read does not make them look for
+  // a newer address (seen 2026-12-14: Codex sessions still asking for both).
+  // They are served unlisted, through a template, so the resource list shows
+  // the widget once. The ChatGPT profile keeps listing v1.4.16 as before,
+  // because its approved plugin was reviewed with that list.
+  registerAppResource(server, "Geo-Grid Heatmap", "ui://reports/geogrid-heatmap/v1.4.17", {}, geogridResource("ui://reports/geogrid-heatmap/v1.4.17"));
+  if (profile === "chatgpt") {
+    registerAppResource(server, "Geo-Grid Heatmap", "ui://reports/geogrid-heatmap/v1.4.16", {}, geogridResource("ui://reports/geogrid-heatmap/v1.4.16"));
+  } else {
+    registerUnlistedWidget(server, "geogrid-heatmap-v1.4.16", "ui://reports/geogrid-heatmap/v1.4.16", geogridResource("ui://reports/geogrid-heatmap/v1.4.16"));
+  }
+  registerUnlistedWidget(server, "geogrid-heatmap-unversioned", "ui://reports/geogrid-heatmap", geogridResource("ui://reports/geogrid-heatmap"));
+
+  // Claude and other normal-profile clients: starter prompts and the skill
+  // files. ChatGPT ignores MCP prompts and gets the skills from its package.
+  if (profile !== "chatgpt") {
+    registerStarterPrompts(server);
+    registerSkillResources(server, __dirname);
+  }
 
   // Data points resource — provides full grid data to the heatmap widget
   server.resource(
