@@ -19,7 +19,7 @@ serverInfo.ts     → What initialize returns besides the tools: title, one-line
 localfalcon.ts    → API client layer. All fetch functions, rate limiting, retry logic, timeout handling
 gbpConfirmation.ts → Human approval gate for the eight destructive GBP writes (elicitation, else preview → single-use token, or an identical repeat call where the client cannot send one)
 gbpResults.ts     → Response data for two GBP tools: which review replies posted, and when more review pages exist
-promptsAndSkills.ts → Normal profile: five starter prompts and the skill files as resources; widget addresses served unlisted
+starterPrompts.ts → Normal profile: five starter prompts; widget addresses served unlisted
 oauth/            → OAuth 2.1 authorization server (routes, provider, config, state/client stores)
 plugins/local-falcon/ → The Claude plugin: manifest, server address and the only copy of the skills
 chatgpt/          → The ChatGPT package's manifest and server file; scripts/build-chatgpt-plugin.mjs builds the package
@@ -432,23 +432,19 @@ On the normal profile this effectively accepts any public https image URL.
 
 **ChatGPT 429.** `neutralFailure` has a rate-limit branch, so the 20-per-hour limit reads as "limit reached, wait" rather than the generic failure.
 
-## Prompts and Skill Resources
+## Starter Prompts and Widget Addresses
 
-Normal profile only. ChatGPT ignores MCP prompts and gets the skills from its package, so its
-profile declares no prompts and lists no skill files. Both are in `promptsAndSkills.ts`, pinned by
-`promptsAndSkills.test.ts`.
+**Starter prompts.** Normal profile only: ChatGPT ignores MCP prompts, and its starters are in the
+plugin package (`chatgpt/plugin.json`). Five, approved by David on 2026-12-14: `scan-report-latest`,
+`gbp-audit`, `competitor-comparison`, `reply-to-reviews`, `ai-visibility-audit`. Each has a title
+and no arguments, and sends one user message. Claude shows them in the "+" menu and as `/`
+commands in Claude Code. The wording is approved text, pinned by `starterPrompts.test.ts`: a change
+needs approval first, then the test.
 
-**Starter prompts.** Five, approved by David on 2026-12-14: `scan-report-latest`, `gbp-audit`,
-`competitor-comparison`, `reply-to-reviews`, `ai-visibility-audit`. Each has a title, one optional
-`business` argument, and sends one user message (the business, when given, on its own line). Claude
-shows them in the "+" menu and as `/` commands in Claude Code. The wording is approved text: a
-change needs approval first, then the test.
-
-**Skill files.** Every `.md` file under `plugins/local-falcon/skills/` is a resource at
-`localfalcon://skills/<skill>/<file>` (`text/markdown`), read from disk on each request, so the
-files stay the only copy. No tool description or server instruction points the model at them:
-Anthropic's directory policy forbids directing Claude to pull instructions from elsewhere. A
-package without the folder lists none.
+**Skill files are not served as MCP resources.** Claude does not read resources unprompted, Muse
+never reads them, and each client already gets the skills its own way (the Claude plugin, the
+ChatGPT package). The route where Claude loads a connector's skills is the Skills over MCP
+extension (`skill://`), which needs protocol 2026-07-28; the SDK here speaks 2025-11-25.
 
 **Widget addresses.** `resources/list` shows the heatmap once, at v1.4.17. The ChatGPT profile
 also lists v1.4.16, as when its plugin was reviewed. Older addresses stay readable through
@@ -896,7 +892,7 @@ npm run docker:run
 | `serverInfo.ts` | Server title, one-line description, website, icon and instructions sent at `initialize`; the registration logo address |
 | `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token, or an identical repeat call where the client cannot send one |
 | `gbpResults.ts` | Response data for GBP tools: an error naming which review replies posted, and the note that more review pages exist |
-| `promptsAndSkills.ts` | Starter prompts and skill-file resources (normal profile), and the template that serves older widget addresses without listing them |
+| `starterPrompts.ts` | Starter prompts (normal profile), and the template that serves older widget addresses without listing them |
 | `feedbackScreenshots.ts` | Validates feedback screenshots (ChatGPT uploads, STDIO paths, base64) into data URIs; public-address-only downloads |
 | `eventStore.ts` | Bounded resumability buffer — replaces the SDK's unbounded example store |
 | `memoryLimit.ts` | Resolves the instance's memory limit (`MEMORY_LIMIT_MB`, else the runtime's figure) and builds the memory-pressure warning |

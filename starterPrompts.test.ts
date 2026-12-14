@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import fs from "node:fs";
-import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { getServer } from "./server";
 import { runWithRequestSource } from "./requestSource";
-import { BUSINESS_ARGUMENT_DESCRIPTION, SKILL_URI_PREFIX, STARTER_PROMPTS, findSkillFiles } from "./promptsAndSkills";
+import { STARTER_PROMPTS } from "./starterPrompts";
 
-// Starter prompts, skill files as resources and the widget's older addresses.
+// Starter prompts and the widget's older addresses.
 // Nothing here calls the Local Falcon API.
 const active: Array<{ client: Client; server: ReturnType<typeof getServer> }> = [];
 
@@ -15,7 +13,7 @@ async function connect(profile: "normal" | "chatgpt") {
   // In-memory transports have no session ID; this is a fixture credential only.
   const server = runWithRequestSource({ value: profile === "chatgpt" ? "chatgpt" : "claude", tier: 4 },
     () => getServer(new Map([[undefined as any, { apiKey: "test-only" }]])));
-  const client = new Client({ name: "prompts-skills-test", version: "1" }, {});
+  const client = new Client({ name: "starter-prompts-test", version: "1" }, {});
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
@@ -31,7 +29,6 @@ afterEach(async () => {
 });
 
 const WIDGET = "ui://reports/geogrid-heatmap";
-const SKILLS_DIR = path.resolve(import.meta.dir, "plugins/local-falcon/skills");
 
 describe("starter prompts", () => {
   test("the approved names, titles and texts, in order", () => {
@@ -44,23 +41,23 @@ describe("starter prompts", () => {
     ]);
   });
 
-  test("the normal profile lists all five, each with one optional business field", async () => {
+  test("the normal profile lists all five, with no arguments", async () => {
     const client = await connect("normal");
     expect(client.getServerCapabilities()?.prompts).toBeDefined();
     const { prompts } = await client.listPrompts();
     expect(prompts.map(p => p.name)).toEqual(STARTER_PROMPTS.map(p => p.name));
     for (const prompt of prompts) {
       expect(prompt.title).toBe(STARTER_PROMPTS.find(p => p.name === prompt.name)!.title);
-      expect(prompt.arguments).toEqual([{ name: "business", description: BUSINESS_ARGUMENT_DESCRIPTION, required: false }]);
+      expect(prompt.arguments ?? []).toEqual([]);
     }
   });
 
-  test("a prompt sends its text, with the business on its own line when one is given", async () => {
+  test("each prompt sends its text as one user message", async () => {
     const client = await connect("normal");
-    const plain = await client.getPrompt({ name: "gbp-audit", arguments: {} });
-    expect(plain.messages).toEqual([{ role: "user", content: { type: "text", text: STARTER_PROMPTS[1].text } }]);
-    const named = await client.getPrompt({ name: "ai-visibility-audit", arguments: { business: "  House of Blues Orlando " } });
-    expect((named.messages[0].content as any).text).toBe(`${STARTER_PROMPTS[4].text}\n\nBusiness: House of Blues Orlando`);
+    for (const prompt of STARTER_PROMPTS) {
+      const result = await client.getPrompt({ name: prompt.name });
+      expect(result.messages).toEqual([{ role: "user", content: { type: "text", text: prompt.text } }]);
+    }
   });
 
   test("the ChatGPT profile has no prompts", async () => {
@@ -69,34 +66,12 @@ describe("starter prompts", () => {
   });
 });
 
-describe("skill files as resources", () => {
-  const skills = findSkillFiles(import.meta.dir)!;
-
-  test("every markdown file of both skills is found", () => {
-    expect(skills.files).toContain("local-falcon-mcp/SKILL.md");
-    expect(skills.files).toContain("local-falcon/SKILL.md");
-    expect(skills.files.every(file => file.endsWith(".md"))).toBe(true);
-    expect(skills.files.length).toBe(12);
-  });
-
-  test("the normal profile lists each one and serves it byte for byte", async () => {
-    const client = await connect("normal");
+test("no skill files are served as resources on either profile", async () => {
+  for (const profile of ["normal", "chatgpt"] as const) {
+    const client = await connect(profile);
     const { resources } = await client.listResources();
-    const listed = resources.filter(r => r.uri.startsWith(SKILL_URI_PREFIX));
-    expect(listed.map(r => r.uri).sort()).toEqual(skills.files.map(f => `${SKILL_URI_PREFIX}${f}`).sort());
-    for (const file of skills.files) {
-      const { contents } = await client.readResource({ uri: `${SKILL_URI_PREFIX}${file}` });
-      expect(contents[0].mimeType).toBe("text/markdown");
-      expect((contents[0] as any).text).toBe(fs.readFileSync(path.join(SKILLS_DIR, ...file.split("/")), "utf-8"));
-    }
-  });
-
-  test("the ChatGPT profile serves no skill files", async () => {
-    const client = await connect("chatgpt");
-    const { resources } = await client.listResources();
-    expect(resources.some(r => r.uri.startsWith(SKILL_URI_PREFIX))).toBe(false);
-    await expect(client.readResource({ uri: `${SKILL_URI_PREFIX}local-falcon/SKILL.md` })).rejects.toThrow();
-  });
+    expect(resources.some(r => r.uri.startsWith("localfalcon://skills/"))).toBe(false);
+  }
 });
 
 describe("heatmap widget addresses", () => {
