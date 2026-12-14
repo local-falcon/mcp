@@ -20,6 +20,7 @@ localfalcon.ts    → API client layer. All fetch functions, rate limiting, retr
 gbpConfirmation.ts → Human approval gate for the eight destructive GBP writes (elicitation, else preview → single-use token, or an identical repeat call where the client cannot send one)
 gbpResults.ts     → Response data for two GBP tools: which review replies posted, and when more review pages exist
 googleConnect.ts  → Response data: the link that connects another Google account, on account information and one Knowledge Base article
+starterPrompts.ts → Normal profile: five starter prompts
 oauth/            → OAuth 2.1 authorization server (routes, provider, config, state/client stores)
 plugins/local-falcon/ → The Claude plugin: manifest, server address and the only copy of the skills
 chatgpt/          → The ChatGPT package's manifest and server file; scripts/build-chatgpt-plugin.mjs builds the package
@@ -238,6 +239,12 @@ endings the checkout uses.
 (`image/png`, cached for a day), so no file path is resolved at run time. `logo_uri` in the
 `POST /register` response is `REGISTRATION_LOGO_URI`, a file on the public Local Falcon site.
 
+**Domain verification files.** `index.ts` serves two files that platforms fetch to prove we
+control this host: `/.well-known/openai-apps-challenge` (OpenAI) and
+`/.well-known/muse-challenge/<MUSE_CHALLENGE_TOKEN>` (Muse, `muse-challenge=<token>`). Both are
+plain text, need no sign-in and never redirect. The tokens are public by design, so they are
+hard-coded; `domainChallenges.test.ts` pins both. A new Muse challenge means a new token here.
+
 ## Tool Inventory
 
 Tool names, titles, descriptions and input schemas are what AI apps read, and the live ChatGPT
@@ -429,6 +436,20 @@ Downloads are server-side fetches of a caller-supplied URL, and OpenAI does not 
 On the normal profile this effectively accepts any public https image URL.
 
 **ChatGPT 429.** `neutralFailure` has a rate-limit branch, so the 20-per-hour limit reads as "limit reached, wait" rather than the generic failure.
+
+## Starter Prompts
+
+**Starter prompts.** Normal profile only: ChatGPT ignores MCP prompts, and its starters are in the
+plugin package (`chatgpt/plugin.json`). Five, approved by David on 2026-12-14: `scan-report-latest`,
+`gbp-audit`, `competitor-comparison`, `reply-to-reviews`, `ai-visibility-audit`. Each has a title
+and no arguments, and sends one user message. Claude shows them in the "+" menu and as `/`
+commands in Claude Code. The wording is approved text, pinned by `starterPrompts.test.ts`: a change
+needs approval first, then the test.
+
+**Skill files are not served as MCP resources.** Claude does not read resources unprompted, Muse
+never reads them, and each client already gets the skills its own way (the Claude plugin, the
+ChatGPT package). The route where Claude loads a connector's skills is the Skills over MCP
+extension (`skill://`), which needs protocol 2026-07-28; the SDK here speaks 2025-11-25.
 
 ## Tool Annotations
 
@@ -940,6 +961,7 @@ npm run docker:run
 | `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token, or an identical repeat call where the client cannot send one |
 | `gbpResults.ts` | Response data for GBP tools: an error naming which review replies posted, and the note that more review pages exist |
 | `googleConnect.ts` | Response data: the link that connects another Google account, added to account information and to the Knowledge Base article about it. Fails silent |
+| `starterPrompts.ts` | Starter prompts (normal profile only) |
 | `feedbackScreenshots.ts` | Validates feedback screenshots (ChatGPT uploads, STDIO paths, base64) into data URIs; public-address-only downloads |
 | `eventStore.ts` | Bounded resumability buffer — replaces the SDK's unbounded example store |
 | `memoryLimit.ts` | Resolves the instance's memory limit (`MEMORY_LIMIT_MB`, else the runtime's figure) and builds the memory-pressure warning |

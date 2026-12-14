@@ -654,6 +654,10 @@ export class SessionManager {
   }
 }
 
+// Muse server verification challenge (Technical details, step 2 "Verify
+// server"), created 2026-12-14. Served at /.well-known/muse-challenge/<token>.
+const MUSE_CHALLENGE_TOKEN = "8d9bc5a1cbcad015f569f803c5298c33a62df4f6a41e738784b268946b3ddf51";
+
 // OAuth 2.1 Token Verifier — used by requireBearerAuth middleware
 const tokenVerifier = createTokenVerifier();
 
@@ -715,6 +719,15 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
   app.get("/.well-known/openai-apps-challenge", (_req: Request, res: Response): void => {
     res.set("Content-Type", "text/plain");
     res.status(200).send("Qwq9UUOPu2HyUuzn_O5BqcB-vEX_O12G2JvAQbsDQ9w");
+  });
+
+  // Muse (Meta) server verification. The Muse Developer Platform fetches this
+  // exact path over HTTPS, with no credentials, and needs HTTP 200 and the
+  // contents below as plain text. The token is public by design: it proves
+  // control of this host, not a credential. Any other token path is a 404.
+  app.get(`/.well-known/muse-challenge/${MUSE_CHALLENGE_TOKEN}`, (_req: Request, res: Response): void => {
+    res.set("Content-Type", "text/plain");
+    res.status(200).send(`muse-challenge=${MUSE_CHALLENGE_TOKEN}`);
   });
 
   // The server icon, for clients and browsers that ask the host for one. The
