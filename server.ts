@@ -1,5 +1,5 @@
 import { getRequestSource } from "./requestSource.js";
-import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY, REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, parseReportKeys, asksForDataPoints, severalReportsResult } from "./reportPayload.js";
+import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY, REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, TREND_SUMMARY_FIELDMASK, COMPETITOR_SUMMARY_FIELDMASK, KEYWORD_SUMMARY_FIELDMASK, LOCATION_SUMMARY_FIELDMASK, parseReportKeys, asksForDataPoints, severalReportsResult } from "./reportPayload.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
 import { createGbpConfirmationGate, profileFieldWipe, repeatConfirmsFor } from "./gbpConfirmation.js";
@@ -166,6 +166,21 @@ function sharedSchema<T>(key: string, schema: T): T {
   if (hit !== undefined) return hit as T;
   sharedSchemas.set(key, schema);
   return schema;
+}
+
+// Approved wording, shared by the trend, competitor, keyword and location report tools.
+const SEVERAL_REPORT_KEYS = "Several reports in one call: pass up to 50 report keys separated by commas in reportKey instead of calling this tool once per report. The result is then {count, requested, reports[], processing[], unavailable[], not_processed[]}: one entry per report in reports, keys that could not be read in unavailable, and keys left over when the time limit for one call was reached in not_processed (call again with those). The fieldmask applies to each report and report_key is always included. Without a fieldmask, several reports return key figures only. data_points is for one report at a time.";
+const SEVERAL_REPORT_KEYS_FIELD = " For several reports in one call, up to 50 report keys separated by commas.";
+const REPORT_KEYS_MESSAGE = "reportKey must be 15 lowercase hex characters (a-f, 0-9), or up to 50 such keys separated by commas";
+
+/** Several report keys: one backend request, key figures unless a fieldmask says otherwise. */
+async function severalReports(apiKey: string, reportKeys: string[], fieldmask: string | undefined, path: Parameters<typeof fetchLocalFalconReportsByKeys>[3], defaultFields: string, toolName: string) {
+  if (asksForDataPoints(fieldmask)) {
+    return { isError: true as const, content: [{ type: "text" as const, text: `data_points can only be requested for one report at a time. Remove data_points from the fieldmask, or call ${toolName} with a single report key.` }] };
+  }
+  const usedDefaultFields = !fieldmask || fieldmask === "*" || fieldmask === "0";
+  const reply = await fetchLocalFalconReportsByKeys(apiKey, reportKeys, usedDefaultFields ? defaultFields : fieldmask!, path);
+  return { content: [{ type: "text" as const, text: JSON.stringify(severalReportsResult(reply, usedDefaultFields, toolName), null, 2) }] };
 }
 
 export const getServer = (sessionMapping: Map<string, { apiKey: string }>, requestSource = getRequestSource(), options: ServerOptions = {}) => {
@@ -471,12 +486,7 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
       // otherwise, and no grid for the widget (it draws one report).
       const reportKeys = parseReportKeys(reportKey);
       if (reportKeys.length > 1) {
-        if (asksForDataPoints(fieldmask)) {
-          return { isError: true, content: [{ type: "text", text: "data_points can only be requested for one report at a time. Remove data_points from the fieldmask, or call getLocalFalconReport with a single report key." }] };
-        }
-        const usedDefaultFields = !fieldmask || fieldmask === "*" || fieldmask === "0";
-        const reply = await fetchLocalFalconReportsByKeys(apiKey, reportKeys, usedDefaultFields ? REPORT_SUMMARY_FIELDMASK : fieldmask!);
-        return { content: [{ type: "text", text: JSON.stringify(severalReportsResult(reply, usedDefaultFields), null, 2) }] };
+        return severalReports(apiKey, reportKeys, fieldmask, "reports", REPORT_SUMMARY_FIELDMASK, "getLocalFalconReport");
       }
       // One account-authenticated read supplies both channels. The model keeps
       // its requested fieldmask; the full grid travels only in result metadata.
@@ -1084,9 +1094,11 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
 
 **Recommended fieldmask (AI-platform trend reports):** swap \`scans.*.solv\` for \`scans.*.saiv\`.
 
+${SEVERAL_REPORT_KEYS}
+
 Get the report_key from listLocalFalconTrendReports.`,
     {
-      reportKey: z.string().min(1).regex(/^[a-f0-9]{15}$/, "reportKey must be 15 lowercase hex characters (a-f, 0-9)").describe("The report key of the trend report. 15-character lowercase hex string."),
+      reportKey: z.string().min(1).regex(REPORT_KEYS_PATTERN, REPORT_KEYS_MESSAGE).describe("The report key of the trend report. 15-character lowercase hex string." + SEVERAL_REPORT_KEYS_FIELD),
       fieldmask: z.string().optional().describe("Comma-separated list of fields to return. Dot notation for nested paths (e.g., 'location.name'). The `.*.` wildcard works on arrays (e.g., 'scans.*.arp' on trend/campaign reports, where scans is an array) AND on dicts of objects (e.g., 'places.*.solv' on scan reports, where places is keyed by place_id with object values). For dicts of scalars like 'rankings.by_arp' (where values are numbers/strings keyed by place_id, not objects), request the whole dict by path alone — `.*.X` returns nothing because scalars can't be descended into. Omit to return all fields. STRONGLY recommended on every call: default responses can exceed 100KB."),
     },
     { title: "Get Trend Report", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -1095,7 +1107,11 @@ Get the report_key from listLocalFalconTrendReports.`,
       if (!apiKey) {
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
-      const resp = await fetchLocalFalconTrendReport(apiKey, reportKey, handleNullOrUndefined(fieldmask));
+      const reportKeys = parseReportKeys(reportKey);
+      if (reportKeys.length > 1) {
+        return severalReports(apiKey, reportKeys, fieldmask, "trend-reports", TREND_SUMMARY_FIELDMASK, "getLocalFalconTrendReport");
+      }
+      const resp = await fetchLocalFalconTrendReport(apiKey, reportKeys[0] ?? reportKey, handleNullOrUndefined(fieldmask));
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     }
   );
@@ -1154,9 +1170,9 @@ Get the report_key from listLocalFalconTrendReports.`,
   // Get a Specific Location Report
   registerTool(
     "getLocalFalconLocationReport",
-    "Retrieves a specific location report aggregating scan data across multiple keywords for one business location. Shows which keywords perform best/worst for that location. STRONGLY RECOMMEND fieldmask — location reports aggregating many keywords can grow large. Recommended fieldmask: 'report_key,last_date,place_id,location.name,location.address,keyword_count,keywords.*.keyword,keywords.*.arp,keywords.*.atrp,keywords.*.solv'. Get the report_key from listLocalFalconLocationReports.",
+    "Retrieves a specific location report aggregating scan data across multiple keywords for one business location. Shows which keywords perform best/worst for that location. STRONGLY RECOMMEND fieldmask — location reports aggregating many keywords can grow large. Recommended fieldmask: 'report_key,last_date,place_id,location.name,location.address,keyword_count,keywords.*.keyword,keywords.*.arp,keywords.*.atrp,keywords.*.solv'. " + SEVERAL_REPORT_KEYS + " Get the report_key from listLocalFalconLocationReports.",
     {
-      reportKey: z.string().min(1).regex(/^[a-f0-9]{15}$/, "reportKey must be 15 lowercase hex characters (a-f, 0-9)").describe("The report key of the location report. 15-character lowercase hex string."),
+      reportKey: z.string().min(1).regex(REPORT_KEYS_PATTERN, REPORT_KEYS_MESSAGE).describe("The report key of the location report. 15-character lowercase hex string." + SEVERAL_REPORT_KEYS_FIELD),
       fieldmask: z.string().optional().describe("Comma-separated list of fields to return. Dot notation for nested paths (e.g., 'location.name'). The `.*.` wildcard works on arrays (e.g., 'scans.*.arp' on trend/campaign reports, where scans is an array) AND on dicts of objects (e.g., 'places.*.solv' on scan reports, where places is keyed by place_id with object values). For dicts of scalars like 'rankings.by_arp' (where values are numbers/strings keyed by place_id, not objects), request the whole dict by path alone — `.*.X` returns nothing because scalars can't be descended into. Omit to return all fields. STRONGLY recommended on every call: default responses can exceed 100KB."),
     },
     { title: "Get Location Report", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -1165,7 +1181,11 @@ Get the report_key from listLocalFalconTrendReports.`,
       if (!apiKey) {
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
-      const resp = await fetchLocalFalconLocationReport(apiKey, reportKey, handleNullOrUndefined(fieldmask));
+      const reportKeys = parseReportKeys(reportKey);
+      if (reportKeys.length > 1) {
+        return severalReports(apiKey, reportKeys, fieldmask, "location-reports", LOCATION_SUMMARY_FIELDMASK, "getLocalFalconLocationReport");
+      }
+      const resp = await fetchLocalFalconLocationReport(apiKey, reportKeys[0] ?? reportKey, handleNullOrUndefined(fieldmask));
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     }
   );
@@ -1196,9 +1216,9 @@ Get the report_key from listLocalFalconTrendReports.`,
   // Get specific Keyword Report
   registerTool(
     "getLocalFalconKeywordReport",
-    "Retrieves a specific keyword report aggregating scan data across multiple locations for one keyword. Shows which locations perform best/worst for that keyword. STRONGLY RECOMMEND fieldmask — keyword reports aggregating many locations can grow large. Recommended fieldmask: 'report_key,last_date,keyword,location_count,locations.*.place_id,locations.*.name,locations.*.arp,locations.*.atrp,locations.*.solv'. Get the report_key from listLocalFalconKeywordReports.",
+    "Retrieves a specific keyword report aggregating scan data across multiple locations for one keyword. Shows which locations perform best/worst for that keyword. STRONGLY RECOMMEND fieldmask — keyword reports aggregating many locations can grow large. Recommended fieldmask: 'report_key,last_date,keyword,location_count,locations.*.place_id,locations.*.name,locations.*.arp,locations.*.atrp,locations.*.solv'. " + SEVERAL_REPORT_KEYS + " Get the report_key from listLocalFalconKeywordReports.",
     {
-      reportKey: z.string().min(1).regex(/^[a-f0-9]{15}$/, "reportKey must be 15 lowercase hex characters (a-f, 0-9)").describe("The report_key of the keyword report. 15-character lowercase hex string."),
+      reportKey: z.string().min(1).regex(REPORT_KEYS_PATTERN, REPORT_KEYS_MESSAGE).describe("The report_key of the keyword report. 15-character lowercase hex string." + SEVERAL_REPORT_KEYS_FIELD),
       fieldmask: z.string().optional().describe("Comma-separated list of fields to return. Dot notation for nested paths (e.g., 'location.name'). The `.*.` wildcard works on arrays (e.g., 'scans.*.arp' on trend/campaign reports, where scans is an array) AND on dicts of objects (e.g., 'places.*.solv' on scan reports, where places is keyed by place_id with object values). For dicts of scalars like 'rankings.by_arp' (where values are numbers/strings keyed by place_id, not objects), request the whole dict by path alone — `.*.X` returns nothing because scalars can't be descended into. Omit to return all fields. STRONGLY recommended on every call: default responses can exceed 100KB."),
     },
     { title: "Get Keyword Report", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -1207,7 +1227,11 @@ Get the report_key from listLocalFalconTrendReports.`,
       if (!apiKey) {
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
-      const resp = await fetchLocalFalconKeywordReport(apiKey, reportKey, handleNullOrUndefined(fieldmask));
+      const reportKeys = parseReportKeys(reportKey);
+      if (reportKeys.length > 1) {
+        return severalReports(apiKey, reportKeys, fieldmask, "keyword-reports", KEYWORD_SUMMARY_FIELDMASK, "getLocalFalconKeywordReport");
+      }
+      const resp = await fetchLocalFalconKeywordReport(apiKey, reportKeys[0] ?? reportKey, handleNullOrUndefined(fieldmask));
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     }
   );
@@ -1246,9 +1270,13 @@ Get the report_key from listLocalFalconTrendReports.`,
 
 **Recommended fieldmask (AI scans):** swap \`businesses.*.solv\` for \`businesses.*.saiv\`. AI-platform competitor reports return the same overall shape but per-competitor metadata is leaner (no rating/reviews/phone/categories) and the visibility metric is \`saiv\` instead of \`solv\`. The businesses array may also be empty for AI scans where no structured competitors were cited.
 
-Available for all platform types. Get the report_key from getLocalFalconCompetitorReports.`,
+Available for all platform types.
+
+${SEVERAL_REPORT_KEYS}
+
+Get the report_key from getLocalFalconCompetitorReports.`,
     {
-      reportKey: z.string().min(1).regex(/^[a-f0-9]{15}$/, "reportKey must be 15 lowercase hex characters (a-f, 0-9)").describe("The report_key of the Competitor Report you wish to retrieve. 15-character lowercase hex string."),
+      reportKey: z.string().min(1).regex(REPORT_KEYS_PATTERN, REPORT_KEYS_MESSAGE).describe("The report_key of the Competitor Report you wish to retrieve. 15-character lowercase hex string." + SEVERAL_REPORT_KEYS_FIELD),
       fieldmask: z.string().optional().describe("Comma-separated list of fields to return. Dot notation for nested paths (e.g., 'location.name'). The `.*.` wildcard works on arrays (e.g., 'scans.*.arp' on trend/campaign reports, where scans is an array) AND on dicts of objects (e.g., 'places.*.solv' on scan reports, where places is keyed by place_id with object values). For dicts of scalars like 'rankings.by_arp' (where values are numbers/strings keyed by place_id, not objects), request the whole dict by path alone — `.*.X` returns nothing because scalars can't be descended into. Omit to return all fields. STRONGLY recommended on every call: default responses can exceed 100KB."),
     },
     { title: "Get Competitor Report", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -1257,7 +1285,11 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       if (!apiKey) {
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
-      const resp = await fetchLocalFalconCompetitorReport(apiKey, reportKey, handleNullOrUndefined(fieldmask));
+      const reportKeys = parseReportKeys(reportKey);
+      if (reportKeys.length > 1) {
+        return severalReports(apiKey, reportKeys, fieldmask, "competitor-reports", COMPETITOR_SUMMARY_FIELDMASK, "getLocalFalconCompetitorReport");
+      }
+      const resp = await fetchLocalFalconCompetitorReport(apiKey, reportKeys[0] ?? reportKey, handleNullOrUndefined(fieldmask));
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     },
   );

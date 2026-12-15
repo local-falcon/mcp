@@ -210,22 +210,22 @@ All tools explicitly declare the three MCP annotation hints. Hints describe beha
 
 ### Trend Reports
 * **listLocalFalconTrendReports**: Lists auto-generated trend reports showing ranking changes over time.
-* **getLocalFalconTrendReport**: Retrieves a specific trend report (e.g., `https://www.localfalcon.com/reports/trend/view/XXXXX`).
+* **getLocalFalconTrendReport**: Retrieves a specific trend report (e.g., `https://www.localfalcon.com/reports/trend/view/XXXXX`). Pass up to 50 report keys separated by commas to get key figures for several reports in one call.
 
 ### Auto Scans
 * **listLocalFalconAutoScans**: Lists individually scheduled automatic scans (not campaign-based).
 
 ### Location Reports
 * **listLocalFalconLocationReports**: Lists auto-generated reports aggregating scans for specific locations.
-* **getLocalFalconLocationReport**: Retrieves a specific location report (e.g., `https://www.localfalcon.com/reports/location/view/XXXXX`).
+* **getLocalFalconLocationReport**: Retrieves a specific location report (e.g., `https://www.localfalcon.com/reports/location/view/XXXXX`). Pass up to 50 report keys separated by commas to get key figures for several reports in one call.
 
 ### Keyword Reports
 * **listLocalFalconKeywordReports**: Lists auto-generated reports aggregating scans for specific keywords.
-* **getLocalFalconKeywordReport**: Retrieves a specific keyword report (e.g., `https://www.localfalcon.com/reports/keyword/view/XXXXX`).
+* **getLocalFalconKeywordReport**: Retrieves a specific keyword report (e.g., `https://www.localfalcon.com/reports/keyword/view/XXXXX`). Pass up to 50 report keys separated by commas to get key figures for several reports in one call.
 
 ### Competitor Reports
 * **getLocalFalconCompetitorReports**: Lists auto-generated competitor analysis reports.
-* **getLocalFalconCompetitorReport**: Retrieves a specific competitor report (e.g., `https://www.localfalcon.com/reports/competitor/view/XXXXX`).
+* **getLocalFalconCompetitorReport**: Retrieves a specific competitor report (e.g., `https://www.localfalcon.com/reports/competitor/view/XXXXX`). Pass up to 50 report keys separated by commas to get key figures for several reports in one call.
 
 ### Location Management
 * **listAllLocalFalconLocations**: Lists the business locations saved in your account, with their Place IDs. The first place to look for a business; uses no credits.

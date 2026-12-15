@@ -259,13 +259,13 @@ wording approved for 1.4.24 and the full list of tool names on both profiles. Ti
 | `listLocalFalconScanReports` | List scan reports. Filter by placeId, keyword, platform, gridSize, date range, campaignKey |
 | `getLocalFalconReport` | Get a specific scan report by report_key, or up to 50 comma-separated report keys in one call (key figures per report unless a fieldmask is given; no `data_points`, no heatmap) |
 | `listLocalFalconTrendReports` | List trend reports. Filter by placeId, keyword, platform, date range |
-| `getLocalFalconTrendReport` | Get a specific trend report by report_key |
+| `getLocalFalconTrendReport` | Get a specific trend report by report_key, or up to 50 comma-separated report keys in one call |
 | `listLocalFalconLocationReports` | List location reports. Filter by placeId, keyword, date range |
-| `getLocalFalconLocationReport` | Get a specific location report by report_key |
+| `getLocalFalconLocationReport` | Get a specific location report by report_key, or up to 50 comma-separated report keys in one call |
 | `listLocalFalconKeywordReports` | List keyword reports. Filter by keyword, date range |
-| `getLocalFalconKeywordReport` | Get a specific keyword report by report_key |
+| `getLocalFalconKeywordReport` | Get a specific keyword report by report_key, or up to 50 comma-separated report keys in one call |
 | `getLocalFalconCompetitorReports` | List competitor reports. Filter by placeId, keyword, gridSize, date range |
-| `getLocalFalconCompetitorReport` | Get a specific competitor report by report_key |
+| `getLocalFalconCompetitorReport` | Get a specific competitor report by report_key, or up to 50 comma-separated report keys in one call |
 | `listLocalFalconCampaignReports` | List campaign reports. Filter by placeId, date range, runDate |
 | `getLocalFalconCampaignReport` | Get a specific campaign report by report_key, optional run date (YYYY-MM-DD from `runs`; MM/DD/YYYY is converted) |
 | `listLocalFalconGuardReports` | List Falcon Guard reports. Filter by status, date range |
@@ -624,19 +624,31 @@ All 20 get/list tools accept an optional `fieldmask` parameter — a comma-separ
 ### Implementation
 In `server.ts`, the `fieldmask` parameter is defined as `z.string().nullish()` on every get/list tool schema. It is passed through `handleNullOrUndefined()` to the corresponding `localfalcon.ts` function, which appends it to the request only when non-empty.
 
-### Several scan reports in one call
+### Several reports in one call
 
-`getLocalFalconReport` takes up to 50 comma-separated report keys in `reportKey`
-(`REPORT_KEYS_PATTERN`, `reportPayload.ts`). More than one key is one upstream request,
-`POST /v1/reports/?report_key=k1,k2` (`fetchLocalFalconReportsByKeys`, 60 s timeout), and LF.api
-applies the fieldmask to each report. The reply is
-`{count, requested, reports[], processing[], unavailable[], not_processed[]}`;
+The five single-report tools take up to 50 comma-separated report keys in `reportKey`
+(`REPORT_KEYS_PATTERN`, `reportPayload.ts`): `getLocalFalconReport`, `getLocalFalconTrendReport`,
+`getLocalFalconCompetitorReport`, `getLocalFalconKeywordReport` and `getLocalFalconLocationReport`.
+More than one key is one upstream request, `POST /v1/<type>/?report_key=k1,k2`
+(`fetchLocalFalconReportsByKeys`, 60 s timeout), and LF.api applies the fieldmask to each report.
+The reply is `{count, requested, reports[], processing[], unavailable[], not_processed[]}`;
 `severalReportsResult()` puts a `notes` array in front saying what to do about each non-empty
-list. With no fieldmask the server sends `REPORT_SUMMARY_FIELDMASK` (key figures), because 50
-full reports would be several megabytes. A fieldmask that names `data_points` is refused before
-any request. The result carries no widget metadata, and the heatmap shows a one-line message for
-a list. One key takes the single-report path unchanged. LF.api must have multi-key support
-deployed; without it the call returns an error.
+list. `severalReports()` in `server.ts` is the one path all five tools use.
+
+| Tool | Endpoint | Fields sent when no fieldmask is given |
+|---|---|---|
+| `getLocalFalconReport` | `reports` | `REPORT_SUMMARY_FIELDMASK` |
+| `getLocalFalconTrendReport` | `trend-reports` | `TREND_SUMMARY_FIELDMASK` |
+| `getLocalFalconCompetitorReport` | `competitor-reports` | `COMPETITOR_SUMMARY_FIELDMASK` |
+| `getLocalFalconKeywordReport` | `keyword-reports` | `KEYWORD_SUMMARY_FIELDMASK` |
+| `getLocalFalconLocationReport` | `location-reports` | `LOCATION_SUMMARY_FIELDMASK` |
+
+The default field lists are key figures, because 50 full reports would be several megabytes. A
+fieldmask that names `data_points` at any depth is refused before any request. A list carries no
+widget metadata, and the heatmap shows a one-line message for one. One key takes each tool's
+single-report path unchanged. LF.api must have multi-key support deployed for that endpoint;
+without it the call returns an error. The wording the four other tools share is
+`SEVERAL_REPORT_KEYS` in `server.ts`.
 
 ## Parameter Naming Conventions
 

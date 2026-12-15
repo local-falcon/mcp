@@ -1047,8 +1047,8 @@ export async function fetchLocalFalconReport(apiKey: string, reportKey: string, 
  * report_key). The backend applies the fieldmask to each report and returns
  * { count, requested, reports[], processing[], unavailable[], not_processed[] }.
  */
-export async function fetchLocalFalconReportsByKeys(apiKey: string, reportKeys: string[], fieldmask: string) {
-  const url = new URL(`${API_BASE}/reports/`);
+export async function fetchLocalFalconReportsByKeys(apiKey: string, reportKeys: string[], fieldmask: string, path: "reports" | "trend-reports" | "competitor-reports" | "keyword-reports" | "location-reports" = "reports") {
+  const url = new URL(`${API_BASE}/${path}/`);
   url.searchParams.set("report_key", reportKeys.join(","));
   url.searchParams.set("fieldmask", fieldmask);
 
