@@ -17,8 +17,10 @@ index.ts          → Entry point. Transport selection (STDIO, SSE, HTTP), sessi
 server.ts         → MCP tool registrations. Exports getServer() with session-selected tool registration
 serverInfo.ts     → What initialize returns besides the tools: title, one-line description, website, icon, instructions
 localfalcon.ts    → API client layer. All fetch functions, rate limiting, retry logic, timeout handling
-gbpConfirmation.ts → Human approval gate for the eight destructive GBP writes (elicitation, else preview → single-use token)
+gbpConfirmation.ts → Human approval gate for the eight destructive GBP writes (elicitation, else preview → single-use token, or an identical repeat call where the client cannot send one)
 gbpResults.ts     → Response data for two GBP tools: which review replies posted, and when more review pages exist
+googleConnect.ts  → Response data: the link that connects another Google account, on account information and one Knowledge Base article
+starterPrompts.ts → Normal profile: five starter prompts
 oauth/            → OAuth 2.1 authorization server (routes, provider, config, state/client stores)
 plugins/local-falcon/ → The Claude plugin: manifest, server address and the only copy of the skills
 chatgpt/          → The ChatGPT package's manifest and server file; scripts/build-chatgpt-plugin.mjs builds the package
@@ -65,6 +67,10 @@ chatgpt/          → The ChatGPT package's manifest and server file; scripts/bu
   credits, a submission emails the team, and each submitted search costs 2 credits. The failure
   is reported instead. The On-Demand fallback in `getLocalFalconGoogleBusinessLocations` uses
   the same search function.
+- **`fetchLocalFalconGbpConnectLink` is sent once too**, for a different reason: its reply is
+  extra data on an answer that is complete without it, so a retry would only hold that answer
+  up. It has a 5 second timeout, and its failure is never reported (see "Connecting a Google
+  Account").
 
 ### Request Source Attribution
 
@@ -233,6 +239,12 @@ endings the checkout uses.
 (`image/png`, cached for a day), so no file path is resolved at run time. `logo_uri` in the
 `POST /register` response is `REGISTRATION_LOGO_URI`, a file on the public Local Falcon site.
 
+**Domain verification files.** `index.ts` serves two files that platforms fetch to prove we
+control this host: `/.well-known/openai-apps-challenge` (OpenAI) and
+`/.well-known/muse-challenge/<MUSE_CHALLENGE_TOKEN>` (Muse, `muse-challenge=<token>`). Both are
+plain text, need no sign-in and never redirect. The tokens are public by design, so they are
+hard-coded; `domainChallenges.test.ts` pins both. A new Muse challenge means a new token here.
+
 ## Tool Inventory
 
 Tool names, titles, descriptions and input schemas are what AI apps read, and the live ChatGPT
@@ -362,6 +374,19 @@ gated. `REPLACE_SERVICES` on `manageLocalFalconGbpServices` is unchanged.
 |---|---|
 | Declares `elicitation.form` (Claude Desktop/Code, VS Code, Cursor, Inspector) | `server.server.elicitInput()` shows the user an approval dialog; the call proceeds only on `accept` with `confirm: true`. If the dialog is unanswered for the elicit timeout, or the request fails, the SDK cancels it and the gate falls back to the token row below, marking the preview `approval_prompt: timed_out|failed`. No answer is never approval. Needed because the claude.ai connector proxy in front of Claude Code advertises elicitation but never delivers the request (observed on staging 2026-09-28). |
 | No elicitation (ChatGPT today) | The tool returns `confirmation_required` with a summary, warning and a `confirmationToken` bound to a SHA-256 of the arguments. The identical call plus the token performs the action. Tokens are single-use, expire after 10 min, and are signed and bound to the API key rather than held by the session, because clients often reconnect between preview and approval. They are signed with a key derived from `OAUTH_REFRESH_TOKEN_SECRET`, so they survive restarts and work on every instance when it is set. Used tokens are remembered per process only. A token is used up only when accepted, so a mismatch leaves it valid. |
+| Cannot send the token (request sources in `GBP_REPEAT_CONFIRM_SOURCES`, default `muse`) | The preview has no token and carries `confirm_by: "repeat_call"`. The identical call, sent again between 3 s (`REPEAT_MIN_GAP_MS`) and 10 min after the preview, performs the action. It is bound to the API key and a SHA-256 of the arguments, works once, and a repeat that comes too soon restarts the wait. An identical call after an approved one is previewed again with a note that the earlier one may have taken effect. Pending previews are held per process, so a restart, or a repeat that lands on another instance, means one more preview. A call that carries a non-blank token, valid or not, stays on the token row, and an approval by token or dialog clears any preview waiting for a repeat. |
+
+**Why the third row exists, and what it gives up.** A client can run tool definitions it
+captured before `confirmationToken` was added, with tooling of its own that refuses any
+argument that is not in that copy. Without this rule no user of such a client could complete a
+gated operation: every approved request came back as another preview. The repeat rule is weaker than a token, because a token
+cannot be produced by repeating a call: an assistant that sent the same request twice, more
+than 3 s apart, without asking would be approved. It is meant for an app that puts its own
+approval prompt in front of every write, but it is selected by the request source the client
+declares (`requestSource.ts`), which does not prove that. `GBP_REPEAT_CONFIRM_SOURCES=off`
+turns it off without a code change. The
+`gbp_confirm` analytics event records the route of each approval as `via`: `token`, `dialog`
+or `repeat`.
 
 Every write-tool schema carries `confirmationToken` (Zod v3 strips unknown keys, so it must
 be declared). Gate results never set `isError` or `success:false`, so `withProfilePolicy`
@@ -412,6 +437,20 @@ On the normal profile this effectively accepts any public https image URL.
 
 **ChatGPT 429.** `neutralFailure` has a rate-limit branch, so the 20-per-hour limit reads as "limit reached, wait" rather than the generic failure.
 
+## Starter Prompts
+
+**Starter prompts.** Normal profile only: ChatGPT ignores MCP prompts, and its starters are in the
+plugin package (`chatgpt/plugin.json`). Five, approved by David on 2026-12-14: `scan-report-latest`,
+`gbp-audit`, `competitor-comparison`, `reply-to-reviews`, `ai-visibility-audit`. Each has a title
+and no arguments, and sends one user message. Claude shows them in the "+" menu and as `/`
+commands in Claude Code. The wording is approved text, pinned by `starterPrompts.test.ts`: a change
+needs approval first, then the test.
+
+**Skill files are not served as MCP resources.** Claude does not read resources unprompted, Muse
+never reads them, and each client already gets the skills its own way (the Claude plugin, the
+ChatGPT package). The route where Claude loads a connector's skills is the Skills over MCP
+extension (`skill://`), which needs protocol 2026-07-28; the SDK here speaks 2025-11-25.
+
 ## Tool Annotations
 
 Every registered tool declares readOnlyHint, openWorldHint, and destructiveHint explicitly. Annotations describe behavior; they do not enforce authorization or replace user confirmation.
@@ -432,6 +471,76 @@ Only the three separately Stripe-metered On-Demand tools are excluded. Grid gene
 Existing-credit use and neutral entitlement information are allowed; purchase, checkout, Auto Recharge, upgrade promotion, and separate monetary charges are not. A neutral informational link to https://www.localfalcon.com/pricing is permitted. Do not add quote infrastructure, KB hashes/allowlists/CMS schema, billing changes, or unrelated refactors.
 
 **ChatGPT must never trigger a charge.** The ChatGPT plugin is approved and live (since 2026-10-15); there is no pending OpenAI submission, and the rules in this section apply to the live plugin. A ChatGPT session may spend existing credits and nothing else. This MCP profile and its sanitized responses do not prove that on their own: keeping Auto Recharge from firing for ChatGPT-driven work, scheduled campaigns included, is enforced in the backend (LF.api/LF.internal, owned by Pia), and LF.app's neutral OAuth entitlement messages are reviewed and deployed separately by Shaun/Pia. A change here that could lead to a charge needs that backend side confirmed first.
+
+## Connecting a Google Account
+
+A user who wants to add another Google account to their Local Falcon account gets a link to
+open, as response data on replies the server already sends. No tool, description, input schema,
+skill file or server instruction says anything about it; the block explains itself.
+
+**The call.** `fetchLocalFalconGbpConnectLink(apiKey)` (`localfalcon.ts`) posts to
+`/v2/google-connect/`: one attempt, no `withRetry`, a 5 second timeout. It goes through
+`fetchWithTimeout`, so it carries `request_source` like every other call. It is not under
+`/v2/gbp/` and does not use `gbpRequest`, because calls there count toward an account's Business
+Profile limits. The reply holds `data.connect_url`, `data.expires_in` (seconds) and
+`data.accounts` (the Google accounts already connected).
+
+**The block** (`googleConnect.ts`). `googleConnectBlock(apiKey)` turns the reply into:
+
+```json
+{
+  "connect_url": "https://app.localfalcon.com/oauth-v2/connect?t=…",
+  "valid_for_minutes": 30,
+  "connected": [{ "email": "…", "added": "…", "locations": 3 }],
+  "how": "Only bring this up when the user asks to add or connect a Google account, asks why a listing of theirs is missing, or a Business Profile tool was refused for lack of access. Then give the user connect_url …"
+}
+```
+
+`withGoogleConnect()` adds it as `connect_google_account`, the first key of the result, after any
+ChatGPT sanitizing. The text is the same on both profiles and has no plan, pricing, upgrade or
+purchase wording. `connected` entries carry only `email`, `added` and `locations`; anything else
+the API sends about an account is left out. `valid_for_minutes` is `expires_in` in whole minutes,
+and is left out when `expires_in` is not a number of at least 60.
+
+| Reply | The block is added when |
+|---|---|
+| `viewLocalFalconAccountInformation` | `returnField` is absent or `user`. The link is asked for alongside the account call, never for `credits`, `subscription` or `credit package` |
+| `searchLocalFalconKnowledgeBase` | the results (after the ChatGPT denylist) include an article in `GOOGLE_CONNECT_ARTICLE_IDS`, checked by `mentionsGoogleConnect()`. No link is asked for otherwise |
+| `getLocalFalconKnowledgeBaseArticle` | the article asked for is in `GOOGLE_CONNECT_ARTICLE_IDS` (article 35). The link is asked for alongside the article |
+
+**It fails silent.** `googleConnectBlock` never throws and returns `undefined` for every failure:
+a 404 because the API does not have the endpoint, a 5xx, a timeout, a reply that is not JSON,
+`success: false`, or a `connect_url` that fails `isConnectUrl()`. The reply then goes out exactly
+as it would have without this feature, and a reply whose own call failed never gets a block. So
+the server can be deployed before the endpoint exists, and removing the endpoint removes the
+block with no change here. The cost of a failing endpoint is up to 5 seconds added to those three
+replies.
+
+**`isConnectUrl()` is the only gate on the link.** It accepts https on host `app.localfalcon.com`
+with path `/oauth-v2/connect` and nothing else: no other port, no sign-in details in the address,
+no whitespace or control characters, at most 2,048 characters. Nothing that fails it is ever
+shown to a user or written into a message.
+
+**Refusals on the ChatGPT profile** (`gbpNotLinkedText`, `chatgptPolicy.ts`). When a
+`GBP_NOT_LINKED` refusal carries a `gbp_connect_url` that passes `isConnectUrl()`, three texts
+end with a sentence that gives the link. `not_managed` says a different Google account can be
+added; `no_permission` and `reauth` say access can be renewed by choosing the same Google
+account. Both end with the link itself.
+
+| `gbp_link_status` | With a valid link |
+|---|---|
+| `not_managed` | The not-connected text, then the sentence |
+| `no_permission`, `reauth` | "…needs to be renewed.", then the sentence. The "Reconnect Local Falcon in this app and sign in with Google again." sentence is dropped |
+| `no_google`, `importing`, `invalid_place_id`, unknown, none | Unchanged; the link is not used |
+
+**The link is never recorded.** It works for 30 minutes for whoever holds it, so
+`redactConnectLinks()` (`telemetry/fingerprint.ts`) replaces its signed part with `[redacted]`
+in every body and error text the analytics recorder stores. What the client receives is not
+changed.
+
+Without the field, or with a value that fails `isConnectUrl()`, every text is byte for byte what
+it was before. The normal profile needs no code for this: it passes LF.api's own message through
+(`parseApiError`), and that message carries the link when LF.api sends one.
 
 ## Valid Enum Values
 
@@ -539,7 +648,7 @@ Parameters use **camelCase** in the Zod schemas (server.ts) and are converted to
 The Local Falcon API has two base URLs used by `localfalcon.ts`:
 
 - **v1** (`https://api.localfalcon.com/v1`): Reports, trend reports, keyword reports, location reports, competitor reports, campaign list/detail, guard list/detail, grid, result, search, places, reviews, knowledge base
-- **v2** (`https://api.localfalcon.com/v2`): Run scan, locations search/add, guard add/pause/resume/delete, campaigns create/update/run/pause/resume/reactivate, account, knowledge base, feedback submit/list/get
+- **v2** (`https://api.localfalcon.com/v2`): Run scan, locations search/add, guard add/pause/resume/delete, campaigns create/update/run/pause/resume/reactivate, account, knowledge base, feedback submit/list/get, google-connect (the link that connects a Google account)
 
 Public API documentation: [docs.localfalcon.com](https://docs.localfalcon.com)
 
@@ -849,8 +958,10 @@ npm run docker:run
 | `server.ts` | MCP server factory — `getServer()` with session-selected tool registrations |
 | `localfalcon.ts` | API client — fetch functions, rate limiter, retry logic, types |
 | `serverInfo.ts` | Server title, one-line description, website, icon and instructions sent at `initialize`; the registration logo address |
-| `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token |
+| `gbpConfirmation.ts` | Human approval gate for destructive GBP writes — elicitation dialog, else preview → single-use argument-bound token, or an identical repeat call where the client cannot send one |
 | `gbpResults.ts` | Response data for GBP tools: an error naming which review replies posted, and the note that more review pages exist |
+| `googleConnect.ts` | Response data: the link that connects another Google account, added to account information and to the Knowledge Base article about it. Fails silent |
+| `starterPrompts.ts` | Starter prompts (normal profile only) |
 | `feedbackScreenshots.ts` | Validates feedback screenshots (ChatGPT uploads, STDIO paths, base64) into data URIs; public-address-only downloads |
 | `eventStore.ts` | Bounded resumability buffer — replaces the SDK's unbounded example store |
 | `memoryLimit.ts` | Resolves the instance's memory limit (`MEMORY_LIMIT_MB`, else the runtime's figure) and builds the memory-pressure warning |
@@ -1003,7 +1114,9 @@ Other named cases:
 API client builds its own error. Machine-readable fields are read first, so wording inside a
 message cannot route a refusal to the wrong sentence:
 
-1. `code_desc` `GBP_NOT_LINKED`: one of four neutral texts chosen by `gbp_link_status`.
+1. `code_desc` `GBP_NOT_LINKED`: one of four neutral texts chosen by `gbp_link_status`. Three of
+   the statuses end with a link when the reply carries a valid `gbp_connect_url` (see "Connecting
+   a Google Account").
 2. `code_desc` `GBP_QUOTA_EXCEEDED`: Google is limiting requests; wait about a minute.
 3. `error` `MISSING_NAME` / `MISSING_LAT` / `MISSING_LNG`: what an Apple location needs.
 4. Otherwise by the text of the reply, in this order: credit shortfall, per-day or per-hour
