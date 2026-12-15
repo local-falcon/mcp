@@ -16,7 +16,7 @@ mock.module("node-fetch", () => ({
 }));
 const { getServer } = await import("./server");
 const { runWithRequestSource } = await import("./requestSource");
-const { REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, asksForDataPoints, parseReportKeys, severalReportsResult } = await import("./reportPayload");
+const { REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, TREND_SUMMARY_FIELDMASK, COMPETITOR_SUMMARY_FIELDMASK, KEYWORD_SUMMARY_FIELDMASK, LOCATION_SUMMARY_FIELDMASK, asksForDataPoints, parseReportKeys, severalReportsResult } = await import("./reportPayload");
 
 const A = "ad412d968a25a84";
 const B = "bd412d968a25a85";
@@ -73,6 +73,8 @@ describe("report key helpers", () => {
   test("only a data_points path counts as asking for grid points", () => {
     expect(asksForDataPoints("arp, data_points.*.rank")).toBe(true);
     expect(asksForDataPoints("data_points")).toBe(true);
+    expect(asksForDataPoints("businesses.*.data_points")).toBe(true);
+    expect(asksForDataPoints("scans.*.data_points.*.rank")).toBe(true);
     expect(asksForDataPoints("points,arp")).toBe(false);
     expect(asksForDataPoints()).toBe(false);
   });
@@ -147,4 +149,63 @@ describe("getLocalFalconReport with several report keys", () => {
     expect(payload(result).report_key).toBe(A);
     expect(result._meta?.["localfalcon/report"]?.data_points).toHaveLength(1);
   });
+});
+
+describe("the other report tools with several report keys", () => {
+  const TOOLS = [
+    { name: "getLocalFalconTrendReport", path: "trend-reports", fields: TREND_SUMMARY_FIELDMASK },
+    { name: "getLocalFalconCompetitorReport", path: "competitor-reports", fields: COMPETITOR_SUMMARY_FIELDMASK },
+    { name: "getLocalFalconKeywordReport", path: "keyword-reports", fields: KEYWORD_SUMMARY_FIELDMASK },
+    { name: "getLocalFalconLocationReport", path: "location-reports", fields: LOCATION_SUMMARY_FIELDMASK },
+  ];
+
+  for (const { name, path, fields } of TOOLS) {
+    test(`${name}: one backend request to ${path} carries every key and its key-figure fields`, async () => {
+      for (const profile of ["normal", "chatgpt"] as const) {
+        responseBody = listReply({ not_processed: [C] });
+        const result: any = await (await connect(profile)).callTool({ name, arguments: { reportKey: `${A}, ${B},${C},${A}` } });
+        expect(result.isError).toBeFalsy();
+        expect(requests).toHaveLength(1);
+        const url = new URL(requests[0]);
+        expect(url.pathname).toBe(`/v1/${path}/`);
+        expect(url.searchParams.get("report_key")).toBe(`${A},${B},${C}`);
+        expect(url.searchParams.get("fieldmask")).toBe(fields);
+        const body = payload(result);
+        expect(body.reports.map((report: any) => report.report_key)).toEqual([A, B]);
+        // The notes name this tool, not the scan report tool.
+        expect(body.notes.join(" ")).toContain(`Call ${name} again with the keys in not_processed`);
+        expect(body.notes.join(" ")).not.toContain("getLocalFalconReport ");
+        requests.length = 0;
+      }
+    });
+
+    test(`${name}: a fieldmask is sent as given, and data_points at any depth is refused`, async () => {
+      responseBody = listReply();
+      const client = await connect("normal");
+      await client.callTool({ name, arguments: { reportKey: `${A},${B}`, fieldmask: "report_key,keyword" } });
+      expect(new URL(requests[0]).searchParams.get("fieldmask")).toBe("report_key,keyword");
+      requests.length = 0;
+      const refused: any = await client.callTool({ name, arguments: { reportKey: `${A},${B}`, fieldmask: "keyword,businesses.*.data_points" } });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain(`call ${name} with a single report key`);
+      expect(requests).toHaveLength(0);
+    });
+
+    test(`${name}: one key still takes the single-report path`, async () => {
+      responseBody = { success: true, data: { report_key: A, keyword: "k" } };
+      const result: any = await (await connect("normal")).callTool({ name, arguments: { reportKey: A } });
+      expect(result.isError).toBeFalsy();
+      expect(requests).toHaveLength(1);
+      expect(new URL(requests[0]).pathname).toBe(`/v1/${path}/${A}`);
+    });
+
+    test(`${name}: the description and the reportKey field say several keys are accepted`, async () => {
+      for (const profile of ["normal", "chatgpt"] as const) {
+        const tool: any = (await (await connect(profile)).listTools()).tools.find(t => t.name === name);
+        expect(tool.description).toContain("Several reports in one call: pass up to 50 report keys separated by commas in reportKey");
+        expect(tool.inputSchema.properties.reportKey.description).toMatch(/ For several reports in one call, up to 50 report keys separated by commas\.$/);
+        expect(JSON.stringify(tool)).not.toMatch(/purchas|upgrade|pricing|checkout|recharge/i);
+      }
+    });
+  }
 });

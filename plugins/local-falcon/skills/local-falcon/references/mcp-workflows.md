@@ -471,6 +471,7 @@ Several reports in one call: pass up to 50 report keys separated by commas inste
 ```json
 {"reportKey": "ad412d968a25a84,bd412d968a25a85,cd412d968a25a86"}
 ```
+The trend, competitor, keyword and location report tools take several report keys the same way.
 
 `listLocalFalconScanReports` input (mask applies to each report item):
 ```json

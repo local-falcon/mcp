@@ -74,6 +74,7 @@ Put new guidance for the AI in response data instead, as `googleConnect.ts` and 
 - **Approval dialog:** send it with `server.server.elicitInput()`, not `ctx.sendRequest()`, which is never delivered over HTTP here.
 - **Widget results:** Claude and ChatGPT deliver tool results in different shapes, and ChatGPT rejects `_meta: null`. Keep the parsing order and `patchNullMeta()` in `ui/geogrid-heatmap/main.ts`.
 - **Widget address:** hosts cache the widget by its `ui://` address in `server.ts`. Its `_meta.ui.domain` is required.
+- **Several report keys:** the five single-report tools share `severalReports()` in `server.ts`. Without a fieldmask it asks for key figures only, and it refuses `data_points`, because 50 full reports would be several megabytes.
 - **Session recovery:** `index.ts` sets private fields of the MCP SDK's transport. After an SDK upgrade, run `chatgptProfile.test.ts`.
 - **ChatGPT package:** the server address in `chatgpt/mcp.json` must not change. Text between the `outside-chatgpt` markers in a `SKILL.md` is left out of the package.
 - **Sessions:** each one keeps its own `McpServer`, so anything stored per session needs a limit.
