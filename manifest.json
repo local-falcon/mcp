@@ -49,7 +49,7 @@
   },
   "tools": [
     { "name": "listLocalFalconScanReports", "description": "Lists existing scan reports with metadata including date, keyword, location, ARP, ATRP, SoLV, grid size, and platform." },
-    { "name": "getLocalFalconReport", "description": "Retrieves a specific scan report by report_key with full ranking data including ARP, ATRP, SoLV, competitor summary, grid visualization images, and AI analysis." },
+    { "name": "getLocalFalconReport", "description": "Retrieves a specific scan report by report_key with full ranking data including ARP, ATRP, SoLV, competitor summary, grid visualization images, and AI analysis. Up to 50 comma-separated report keys return key figures for each report in one call." },
     { "name": "listAllLocalFalconLocations", "description": "Lists the business locations saved in this Local Falcon account, with their Place IDs. Start here to find a business: it uses no credits." },
     { "name": "getLocalFalconGoogleBusinessLocations", "description": "Searches Google's public business listings for a business that is not yet saved in this account. Does not list the account's own locations." },
     { "name": "runLocalFalconScan", "description": "Runs a new geo-grid ranking scan for a business. Costs credits. Supports Google Maps, Apple Maps, and AI platforms." },
