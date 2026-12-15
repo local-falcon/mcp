@@ -4,6 +4,7 @@ import { AbortController } from "abort-controller";
 // Attribution for outgoing API calls — resolved per inbound MCP request and
 // carried in async-local storage, so it needs no parameter threading here.
 import { REQUEST_SOURCE_PARAM, getRequestSource } from "./requestSource.js";
+import { API_HOSTNAME, API_ORIGIN } from "./apiHost.js";
 // MCP Analytics recorder hooks: no-ops unless recording is on. See telemetry/.
 import { recorder } from "./telemetry/recorder.js";
 import { noteQueueWait as noteTraceQueueWait, withAttempt } from "./telemetry/trace.js";
@@ -130,8 +131,9 @@ export interface LocalFalconTrendReportsResponse {
   };
 }
 
-const API_BASE = "https://api.localfalcon.com/v1";
-const API_BASE_V2 = "https://api.localfalcon.com/v2";
+// api.localfalcon.com, or the staging host when MCP_ENVIRONMENT=staging (apiHost.ts).
+const API_BASE = `${API_ORIGIN}/v1`;
+const API_BASE_V2 = `${API_ORIGIN}/v2`;
 
 /**
  * Build request headers with Bearer Token authentication for the Local Falcon API.
@@ -244,8 +246,8 @@ function prefixFieldmaskForList(fieldmask: string, wrapperKey: string): string {
 
 // Hostname of the Local Falcon API, used to scope request_source stamping.
 // Both API_BASE and API_BASE_V2 live here; app.localfalcon.com (the OAuth
-// authorization host) and image URLs deliberately do not.
-const API_HOSTNAME = "api.localfalcon.com";
+// authorization host) and image URLs deliberately do not. API_HOSTNAME comes
+// from apiHost.ts, so staging calls are stamped too.
 
 /**
  * Stamp the calling client onto an outgoing Local Falcon API request.
@@ -1439,7 +1441,7 @@ export async function fetchLocalFalconFullGridSearch(
   platform: string,
   aiAnalysis: boolean = false
 ) {
-  const url = "https://api.localfalcon.com/v2/run-scan/";
+  const url = `${API_BASE_V2}/run-scan/`;
   
   const formData = new FormData();
   formData.append("place_id", placeId);
