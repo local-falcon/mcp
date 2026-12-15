@@ -183,7 +183,7 @@ All tools explicitly declare the three MCP annotation hints. Hints describe beha
 
 ### Scan Reports
 * **listLocalFalconScanReports**: Lists all existing scan reports. Check here first before running new scans to avoid duplicates.
-* **getLocalFalconReport**: Retrieves a specific scan report by report key (e.g., `https://www.localfalcon.com/reports/view/XXXXX`). Renders an interactive geo-grid heatmap in MCP Apps-capable clients.
+* **getLocalFalconReport**: Retrieves a specific scan report by report key (e.g., `https://www.localfalcon.com/reports/view/XXXXX`). Renders an interactive geo-grid heatmap in MCP Apps-capable clients. Pass up to 50 report keys separated by commas to get key figures for several reports in one call (no heatmap for several).
 * **runLocalFalconScan**: Runs a new scan at the specified coordinates to get ranking data for a business.
 
 ### Campaign Management

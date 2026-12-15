@@ -1202,6 +1202,17 @@ async function receiveReportResult(result: any, toolResponseMetadata?: any, expe
   if ((!reportKey || typeof reportKey !== "string") &&
       (inFlightRefreshes.size || rendering || renderedReportKey)) return;
   receivedToolResult = true;
+  // Several reports in one call come back as a list with no grid: say so
+  // rather than reporting a response that could not be understood.
+  if ((typeof reportKey !== "string" || !reportKey) && Array.isArray(reportData?.reports)) {
+    activeLoad?.abort();
+    polling = false;
+    activeReportKey = undefined;
+    clearReportView();
+    loadingEl.classList.remove("hidden");
+    loadingEl.textContent = `This result covers ${reportData.reports.length} scan reports. Ask your assistant for one report to see its grid.`;
+    return;
+  }
   if (typeof reportKey !== "string" || !reportKey) {
     const errorReportKey = expectedToolKey ?? activeReportKey ?? "this report";
     const denied = isPermissionError(reportData);

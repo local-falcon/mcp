@@ -467,6 +467,11 @@ Use `fieldmask` to return only needed fields:
 {"reportKey": "ad412d968a25a84", "fieldmask": "report_key,arp,atrp,solv"}
 ```
 
+Several reports in one call: pass up to 50 report keys separated by commas instead of calling the tool once per report. Without a fieldmask each report returns key figures only; the mask applies to each report.
+```json
+{"reportKey": "ad412d968a25a84,bd412d968a25a85,cd412d968a25a86"}
+```
+
 `listLocalFalconScanReports` input (mask applies to each report item):
 ```json
 {"fieldmask": "report_key,date"}

@@ -1,5 +1,5 @@
 import { getRequestSource } from "./requestSource.js";
-import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY } from "./reportPayload.js";
+import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY, REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, parseReportKeys, asksForDataPoints, severalReportsResult } from "./reportPayload.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
 import { createGbpConfirmationGate, profileFieldWipe, repeatConfirmsFor } from "./gbpConfirmation.js";
@@ -11,7 +11,7 @@ import dotenv from "dotenv";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFalconGoogleBusinessLocations, fetchLocalFalconGrid, fetchLocalFalconKeywordAtCoordinate, fetchLocalFalconKeywordReport, fetchLocalFalconKeywordReports, fetchLocalFalconLocationReport, fetchLocalFalconLocationReports, fetchAllLocalFalconLocations, fetchLocalFalconLocationGroups, fetchLocalFalconRankingAtCoordinate, fetchLocalFalconReport, fetchLocalFalconReports, fetchLocalFalconTrendReport, fetchLocalFalconTrendReports, fetchLocalFalconCompetitorReports, fetchLocalFalconCompetitorReport, fetchLocalFalconCampaignReports, fetchLocalFalconCampaignReport, fetchLocalFalconGuardReports, fetchLocalFalconGuardReport, runLocalFalconScan, searchForLocalFalconBusinessLocation, withSavedMatchNote, isOnDemandRefusal, fetchLocalFalconAccountInfo, saveLocalFalconBusinessLocationToAccount, addLocationsToFalconGuard, pauseFalconGuardProtection, resumeFalconGuardProtection, removeFalconGuardProtection, createLocalFalconCampaign, updateLocalFalconCampaign, runLocalFalconCampaign, pauseLocalFalconCampaign, resumeLocalFalconCampaign, reactivateLocalFalconCampaign, fetchLocalFalconReviewsAnalysisReports, fetchLocalFalconReviewsAnalysisReport, searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle,
+import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFalconGoogleBusinessLocations, fetchLocalFalconGrid, fetchLocalFalconKeywordAtCoordinate, fetchLocalFalconKeywordReport, fetchLocalFalconKeywordReports, fetchLocalFalconLocationReport, fetchLocalFalconLocationReports, fetchAllLocalFalconLocations, fetchLocalFalconLocationGroups, fetchLocalFalconRankingAtCoordinate, fetchLocalFalconReport, fetchLocalFalconReportsByKeys, fetchLocalFalconReports, fetchLocalFalconTrendReport, fetchLocalFalconTrendReports, fetchLocalFalconCompetitorReports, fetchLocalFalconCompetitorReport, fetchLocalFalconCampaignReports, fetchLocalFalconCampaignReport, fetchLocalFalconGuardReports, fetchLocalFalconGuardReport, runLocalFalconScan, searchForLocalFalconBusinessLocation, withSavedMatchNote, isOnDemandRefusal, fetchLocalFalconAccountInfo, saveLocalFalconBusinessLocationToAccount, addLocationsToFalconGuard, pauseFalconGuardProtection, resumeFalconGuardProtection, removeFalconGuardProtection, createLocalFalconCampaign, updateLocalFalconCampaign, runLocalFalconCampaign, pauseLocalFalconCampaign, resumeLocalFalconCampaign, reactivateLocalFalconCampaign, fetchLocalFalconReviewsAnalysisReports, fetchLocalFalconReviewsAnalysisReport, searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle,
   getGbpLocation, getGbpGoogleUpdated, getGbpVerification, getGbpAttributes, listGbpServices,
   getGbpMetrics, listGbpPosts, listGbpMedia, listGbpCustomerMedia, listGbpReviews, listGbpLinks,
   listGbpCategories, listGbpChains, listGbpAttributeMetadata, listGbpActionTypes,
@@ -443,9 +443,11 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
 
 **Note on list-vs-get asymmetry:** \`listLocalFalconScanReports\` returns the visibility metric polymorphically as \`solv\` regardless of platform (listing convenience). \`getLocalFalconReport\` is platform-explicit — request \`solv\` on Maps or \`saiv\` on AI; the wrong field will simply be absent from the response.
 
+**Several reports in one call:** to compare or summarize scans, pass up to 50 report keys separated by commas in \`reportKey\` instead of calling this tool once per report. The result is then \`{count, requested, reports[], processing[], unavailable[], not_processed[]}\`: one entry per report in \`reports\`, keys of scans still processing in \`processing\`, keys that could not be read in \`unavailable\`, and keys left over when the time limit for one call was reached in \`not_processed\` (call again with those). The fieldmask applies to each report and \`report_key\` is always included. Without a fieldmask, several reports return key figures only: date, platform, keyword, location name, grid settings, ARP, ATRP, SoLV (Maps) or SAIV and BPS (AI), found_in, competitor counts and public_url. \`data_points\` and the interactive grid are for one report at a time. For every scan of a campaign run, getLocalFalconCampaignReport returns these figures in one call.
+
 Requires a report_key from listLocalFalconScanReports. Cannot create new reports — use runLocalFalconScan for that.`,
       inputSchema: {
-        reportKey: z.string().min(1).regex(/^[a-f0-9]{15}$/, "reportKey must be 15 lowercase hex characters (a-f, 0-9)").describe("The report key of the scan report. 15-character lowercase hex string (e.g., 'ad412d968a25a84')."),
+        reportKey: z.string().min(1).regex(REPORT_KEYS_PATTERN, "reportKey must be 15 lowercase hex characters (a-f, 0-9), or up to 50 such keys separated by commas").describe("The report key of the scan report. 15-character lowercase hex string (e.g., 'ad412d968a25a84'). For several reports in one call, up to 50 report keys separated by commas."),
         fieldmask: z.string().optional().describe("Comma-separated list of fields to return. Dot notation for nested paths (e.g., 'location.name'). The `.*.` wildcard works on arrays (e.g., 'scans.*.arp' on trend/campaign reports, where scans is an array) AND on dicts of objects (e.g., 'places.*.solv' on scan reports, where places is keyed by place_id with object values). For dicts of scalars like 'rankings.by_arp' (where values are numbers/strings keyed by place_id, not objects), request the whole dict by path alone — `.*.X` returns nothing because scalars can't be descended into. Omit to return all fields. STRONGLY recommended on every call: default responses can exceed 100KB."),
       },
       title: "Get Scan Report",
@@ -465,9 +467,20 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
       if (!apiKey) {
         return { isError: true, content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
+      // Several keys: one backend request, key figures unless a fieldmask says
+      // otherwise, and no grid for the widget (it draws one report).
+      const reportKeys = parseReportKeys(reportKey);
+      if (reportKeys.length > 1) {
+        if (asksForDataPoints(fieldmask)) {
+          return { isError: true, content: [{ type: "text", text: "data_points can only be requested for one report at a time. Remove data_points from the fieldmask, or call getLocalFalconReport with a single report key." }] };
+        }
+        const usedDefaultFields = !fieldmask || fieldmask === "*" || fieldmask === "0";
+        const reply = await fetchLocalFalconReportsByKeys(apiKey, reportKeys, usedDefaultFields ? REPORT_SUMMARY_FIELDMASK : fieldmask!);
+        return { content: [{ type: "text", text: JSON.stringify(severalReportsResult(reply, usedDefaultFields), null, 2) }] };
+      }
       // One account-authenticated read supplies both channels. The model keeps
       // its requested fieldmask; the full grid travels only in result metadata.
-      const resp = await fetchLocalFalconReport(apiKey, reportKey, reportFetchFieldmask(fieldmask), true);
+      const resp = await fetchLocalFalconReport(apiKey, reportKeys[0] ?? reportKey, reportFetchFieldmask(fieldmask), true);
       const { model, widget } = splitReportResult(resp, fieldmask);
       return {
         content: [{ type: "text", text: JSON.stringify(model, null, 2) }],

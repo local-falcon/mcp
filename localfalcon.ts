@@ -1041,6 +1041,40 @@ export async function fetchLocalFalconReport(apiKey: string, reportKey: string, 
 }
 
 /**
+ * Fetches several scan reports in one upstream request (comma-separated
+ * report_key). The backend applies the fieldmask to each report and returns
+ * { count, requested, reports[], processing[], unavailable[], not_processed[] }.
+ */
+export async function fetchLocalFalconReportsByKeys(apiKey: string, reportKeys: string[], fieldmask: string) {
+  const url = new URL(`${API_BASE}/reports/`);
+  url.searchParams.set("report_key", reportKeys.join(","));
+  url.searchParams.set("fieldmask", fieldmask);
+
+  noteQueueWait(await rateLimiter.waitForAvailableSlot());
+
+  return withRetry(async () => {
+    const res = await fetchWithTimeout(url.toString(), {
+      method: "POST",
+      headers: buildHeaders(apiKey),
+    }, LONG_OPERATION_TIMEOUT_MS); // The backend reads the reports one after another
+
+    if (!res.ok) {
+      const errorText = await res.text();
+      throw parseApiError(res.status, errorText);
+    }
+
+    const data = await safeParseJson(res);
+    if (data?.success === false) throw parseApiError(res.status, JSON.stringify(data));
+    const unwrapped = unwrapWithWarnings(data);
+    // A backend without multi-key support would answer with one report or an error, never a list.
+    if (!unwrapped || !Array.isArray(unwrapped.reports)) {
+      throw new Error('Invalid response format from Local Falcon API');
+    }
+    return unwrapped;
+  });
+}
+
+/**
  * Fetches a trend report from the Local Falcon API.
  * @param {string} apiKey - Your Local Falcon API key
  * @param {string} reportKey - The report key

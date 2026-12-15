@@ -257,7 +257,7 @@ wording approved for 1.4.24 and the full list of tool names on both profiles. Ti
 | Tool | Description |
 |---|---|
 | `listLocalFalconScanReports` | List scan reports. Filter by placeId, keyword, platform, gridSize, date range, campaignKey |
-| `getLocalFalconReport` | Get a specific scan report by report_key |
+| `getLocalFalconReport` | Get a specific scan report by report_key, or up to 50 comma-separated report keys in one call (key figures per report unless a fieldmask is given; no `data_points`, no heatmap) |
 | `listLocalFalconTrendReports` | List trend reports. Filter by placeId, keyword, platform, date range |
 | `getLocalFalconTrendReport` | Get a specific trend report by report_key |
 | `listLocalFalconLocationReports` | List location reports. Filter by placeId, keyword, date range |
@@ -623,6 +623,20 @@ All 20 get/list tools accept an optional `fieldmask` parameter — a comma-separ
 
 ### Implementation
 In `server.ts`, the `fieldmask` parameter is defined as `z.string().nullish()` on every get/list tool schema. It is passed through `handleNullOrUndefined()` to the corresponding `localfalcon.ts` function, which appends it to the request only when non-empty.
+
+### Several scan reports in one call
+
+`getLocalFalconReport` takes up to 50 comma-separated report keys in `reportKey`
+(`REPORT_KEYS_PATTERN`, `reportPayload.ts`). More than one key is one upstream request,
+`POST /v1/reports/?report_key=k1,k2` (`fetchLocalFalconReportsByKeys`, 60 s timeout), and LF.api
+applies the fieldmask to each report. The reply is
+`{count, requested, reports[], processing[], unavailable[], not_processed[]}`;
+`severalReportsResult()` puts a `notes` array in front saying what to do about each non-empty
+list. With no fieldmask the server sends `REPORT_SUMMARY_FIELDMASK` (key figures), because 50
+full reports would be several megabytes. A fieldmask that names `data_points` is refused before
+any request. The result carries no widget metadata, and the heatmap shows a one-line message for
+a list. One key takes the single-report path unchanged. LF.api must have multi-key support
+deployed; without it the call returns an error.
 
 ## Parameter Naming Conventions
 
