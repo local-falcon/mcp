@@ -47,6 +47,12 @@ setInterval(() => {
  */
 export function isTransientError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
+
+  // The HTTP status decides when the API client recorded one. Message wording
+  // changes, and a missed outage here signs people out.
+  const status = (error as { status?: unknown }).status;
+  if (typeof status === "number" && (status >= 500 || status === 429)) return true;
+
   const msg = error.message.toLowerCase();
 
   // Network-level failures
