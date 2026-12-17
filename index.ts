@@ -24,6 +24,7 @@ import {
   resolveBaseUrl,
   hasCanonicalBaseUrl,
 } from "./oauth/index.js";
+import { isTransientError } from "./oauth/provider.js";
 import { fetchLocalFalconAccountInfo } from "./localfalcon.js";
 import {
   currentRequestSource,
@@ -193,13 +194,15 @@ const mcpRateLimiter = rateLimit({
 
 /**
  * Validate an API key against the Local Falcon API.
- * Returns true if the key is valid (account endpoint succeeds), false otherwise.
+ * Returns true if the key is valid (account endpoint succeeds), false if it is
+ * refused. Throws when the API is unavailable, which says nothing about the key.
  */
 async function validateApiKey(apiKey: string): Promise<boolean> {
   try {
     await fetchLocalFalconAccountInfo(apiKey, "subscription");
     return true;
-  } catch {
+  } catch (error) {
+    if (isTransientError(error)) throw error;
     return false;
   }
 }
@@ -242,7 +245,22 @@ async function restoreSessionTransport(
   }
 
   // Validate the API key against the Local Falcon API.
-  const isValid = await validateApiKey(apiKey);
+  let isValid: boolean;
+  try {
+    isValid = await validateApiKey(apiKey);
+  } catch (error) {
+    console.warn("[Session] Auto-recovery postponed: Local Falcon API unavailable:", error);
+    res.set("Retry-After", "5");
+    res.status(503).json({
+      jsonrpc: '2.0',
+      error: {
+        code: -32000,
+        message: 'Local Falcon is temporarily unavailable. Please retry shortly.',
+      },
+      id: null,
+    });
+    return null;
+  }
   if (!isValid) {
     console.warn(`[Session] Auto-recovery failed: invalid API key "${apiKeyPrefix}"`);
     res.status(401).json({
