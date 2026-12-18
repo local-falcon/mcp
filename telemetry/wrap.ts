@@ -1,6 +1,5 @@
 import { v7 as uuidv7 } from "uuid";
 import { recorder } from "./recorder.js";
-import { API_HOSTNAME } from "../apiHost.js";
 import { bearerToken, fingerprint } from "./fingerprint.js";
 import { currentApiScope, currentTrace, takeQueueWait, withParent, type TraceContext } from "./trace.js";
 
@@ -315,7 +314,7 @@ const pendingByResponse = new WeakMap<object, PendingApiCall>();
 const BODY_WAIT_MS = 30_000;
 
 function pathOf(url: URL): string {
-  return url.host === API_HOSTNAME ? url.pathname : url.host + url.pathname;
+  return url.host === "api.localfalcon.com" ? url.pathname : url.host + url.pathname;
 }
 
 function snapshotRequest(url: URL, body: unknown): string | undefined {
