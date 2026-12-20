@@ -374,6 +374,8 @@ export type LocalFalconApiError = Error & {
   serverMessage?: string;
   codeDesc?: string;
   gbpLinkStatus?: string;
+  /** Set by unreadableReplyError: the body was not JSON. */
+  unreadable?: true;
 };
 
 // LF.api's rewrite of "The connected Google account requires reauthorization."
@@ -596,13 +598,15 @@ async function withRetry(fn: () => Promise<any>, maxRetries = MAX_RETRIES, initi
  *   - below 400: the status was fine, so no HTTP error is claimed.
  * The wording deliberately avoids what isRetryableError matches, so a reply that
  * was not retried before is not retried now.
+ * `unreadable` marks it for isTransientError (oauth/provider.ts), which treats one
+ * below 400 as an outage rather than a refused key.
  */
 export function unreadableReplyError(status: number): LocalFalconApiError {
   const message =
     status >= 500 ? `Local Falcon had a temporary problem (HTTP ${status}). Try again shortly.`
     : status >= 400 ? `Local Falcon returned a reply that could not be read (HTTP ${status}).`
     : 'Local Falcon returned a reply that could not be read. Try again shortly.';
-  return Object.assign(new Error(message), { status });
+  return Object.assign(new Error(message), { status, unreadable: true as const });
 }
 
 /**
