@@ -584,7 +584,7 @@ async function withRetry(fn: () => Promise<any>, maxRetries = MAX_RETRIES, initi
       }
 
       const delayMs = initialDelayMs * Math.pow(2, retries - 1);
-      console.log(`Retrying after ${delayMs}ms (attempt ${retries}/${maxRetries}): ${error}`);
+      console.error(`Retrying after ${delayMs}ms (attempt ${retries}/${maxRetries}): ${error}`);
       await new Promise(resolve => setTimeout(resolve, delayMs));
     }
   }
@@ -1441,9 +1441,9 @@ export async function fetchLocalFalconFullGridSearch(
     const responseData = await safeParseJson(res);
 
 
-    console.info(`Is eager is: ${isEager}`)
-    console.info(`Platform is: ${platform}`)
-    if (isEager && debugPayloadLogging()) console.info(`Raw eager response is ${JSON.stringify(responseData, null, 2)}`)
+    console.error(`Is eager is: ${isEager}`)
+    console.error(`Platform is: ${platform}`)
+    if (isEager && debugPayloadLogging()) console.error(`Raw eager response is ${JSON.stringify(responseData, null, 2)}`)
     
     const data = responseData.data;
     const { data_points, rankings, ...rest } = data;
@@ -1454,7 +1454,7 @@ export async function fetchLocalFalconFullGridSearch(
       message: responseData.message,
       url: `https://www.localfalcon.com/reports/view/${rest.report_key}`
     }
-    if (debugPayloadLogging()) console.info(`response is: ${JSON.stringify(result, null, 2)}`)
+    if (debugPayloadLogging()) console.error(`response is: ${JSON.stringify(result, null, 2)}`)
 
     return {
       success: true,
