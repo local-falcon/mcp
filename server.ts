@@ -77,7 +77,7 @@ type CampaignLocationSetting = {
   platforms?: string | null;
 };
 
-// LF.api campaigns/create reads location_settings as JSON keyed by Place ID, with exactly
+// The API's campaign create reads location_settings as JSON keyed by Place ID, with exactly
 // these snake_case keys, and rejects any other key. Validated here so a bad entry never
 // leaves a half-built campaign behind.
 function buildCampaignLocationSettings(
@@ -113,7 +113,7 @@ function buildCampaignLocationSettings(
   return { settings: out };
 }
 
-// Filled per location by the campaign runner (LF.internal v3/campaigns/run.php).
+// Filled per location when the campaign runs.
 const KEYWORD_PLACEHOLDERS = "Keywords may contain placeholders filled per location at run time: {category} (the location's first category), {city}, {locality}, {state}, {state_code}, {zip}, {country} (country code, e.g. US). A placeholder with no saved value becomes empty, and a location with no category keeps the literal {category}. Example: '{category} {city}'. Keywords are comma-separated, so never put a comma inside a keyword.";
 
 // Campaign runs are listed as YYYY-MM-DD; accept MM/DD/YYYY from older callers.

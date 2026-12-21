@@ -1,16 +1,14 @@
 /**
  * Which AI app a user is connecting from, for Local Falcon's sign-up attribution.
  *
- * Local Falcon's own sign-in screen can't tell: most connector sign-ins arrive
- * with no Referer at all (mobile apps), and the OAuth client is always this
- * server. But this server sees the AI app's `redirect_uri`, already checked
- * against the allowlist in clientStore.ts, so its host is a reliable label.
+ * This server sees the AI app's `redirect_uri`, already checked against the
+ * allowlist in clientStore.ts, so its host is a reliable label.
  *
  * The label is sent to Local Falcon as `source_app` on the authorize redirect
  * (so a new account records it) and on the token request (so an existing
- * account that connects records it too). LF.app keeps an identical allowlist
- * (`signup_source_app()` in sources/init/global.php) and drops anything else,
- * so add a label there before sending a new one from here.
+ * account that connects records it too). Local Falcon keeps an
+ * identical allowlist and drops anything else, so a label must be added there
+ * before a new one is sent from here.
  */
 
 import { platformForHost } from "../requestSource.js";
@@ -45,7 +43,7 @@ export type SourceApp = (typeof SOURCE_APPS)[number];
  * suffix-matched: the host itself or any subdomain.
  */
 const EXTRA_HOSTS: Array<{ app: SourceApp; hosts: string[] }> = [
-  // Meta AI connects through agent.meta.ai (ADDITIONAL_TRUSTED_REDIRECT_* on Render).
+  // Meta AI connects through agent.meta.ai.
   { app: "meta_ai", hosts: ["meta.ai"] },
   { app: "muse", hosts: ["muse.ai"] },
   // Gemini Enterprise (Vertex AI Search). Not the consumer gemini.google.com.

@@ -2,25 +2,22 @@
  * A starter-campaign suggestion for brand-new accounts with no scans yet,
  * returned as runtime data in viewLocalFalconAccountInformation's response.
  *
- * Deliberately data, not listing metadata: no tool name, description, schema,
- * server instruction or skill file changes, so no directory re-review.
+ * It is response data: no tool name, description or schema depends on it.
  *
  * The AI app usually already knows why it suggested Local Falcon and carries
  * on with that task once connected, so the suggestion says outright to use it
  * only when the user has no request in progress.
  *
- * Facts behind the copy (verified Dec 6, 2026; see the PR):
+ * Facts behind the copy:
  * - First run: two 25-point scans (5x5, one keyword, Google Maps + ChatGPT)
  *   plus 25 credits of AI analysis each = 100. The campaign report and its AI
- *   summary are free (LF.data campaign-reports.php inserts no credit row).
+ *   summary are free.
  * - The campaign starts at submission time: startDate/startTime are "now" in
- *   the account's timezone, and LF.api (local-falcon/LF.api#7) runs a start
- *   time that has already passed immediately, like the app's "Run Scans
- *   Immediately" button. So no runLocalFalconCampaign call is needed (one
- *   would run it twice).
+ *   the account's timezone, and a start time that has already passed runs
+ *   immediately. So no runLocalFalconCampaign call is needed (one would run it
+ *   twice).
  * - A later run with too few credits is skipped whole and the campaign is
- *   paused (LF.internal v3/campaigns/run.php). Auto Recharge needs a saved
- *   card, which an account this new with no scans doesn't have.
+ *   paused.
  */
 
 import type { McpProfile } from "./chatgptPolicy.js";
@@ -29,7 +26,7 @@ import { PRICING_URL } from "./chatgptPolicy.js";
 export const STARTER_RUN_CREDITS = 100;
 const NEW_ACCOUNT_DAYS = 14;
 
-/** No plan: LF.api v2/account returns `package` as an empty array and no credit package. */
+/** No plan: v2/account returns `package` as an empty array and no credit package. */
 export function isFreeAccount(data: any): boolean {
   if (!data || typeof data !== "object") return false;
   const pkg = data.package;
@@ -125,7 +122,7 @@ export function starterCampaignSuggestion(data: any, profile: McpProfile, nowMs:
 /**
  * True when a scan-report list shows at least one scan, or can't be read.
  * Accepts fetchLocalFalconReports' unwrapped `{ total, reports }` as well as
- * the raw LF.api v1/reports envelope `{ success, data: { total, reports } }`.
+ * the raw v1/reports envelope `{ success, data: { total, reports } }`.
  */
 export function hasAnyScans(reportsResponse: any): boolean {
   const data =

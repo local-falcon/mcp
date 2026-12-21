@@ -151,8 +151,8 @@ function buildHeaders(apiKey: string, formData = false): Record<string, string> 
 // Configuration
 // Full payload logging is opt-in. Scan and full-grid responses are
 // megabyte-class, JSON.stringify(x, null, 2) roughly doubles them, and
-// console.* to a pipe (Render captures stdout) queues on the heap with no bound
-// if the log consumer applies backpressure — a credible OOM contributor.
+// console.* to a pipe queues on the heap with no bound if the log consumer
+// applies backpressure.
 const debugPayloadLogging = (): boolean => process.env.DEBUG_PAYLOAD_LOGGING === "true";
 
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -351,14 +351,14 @@ export function isTimeoutError(error: unknown): boolean {
 //     generic "Local Falcon API error" prefix and status.
 //   - Unknown/5xx: generic fallback with status + server message.
 //
-// LF.api's machine-readable reason (`code_desc`, or the older `error` field) and,
+// The API's machine-readable reason (`code_desc`, or the older `error` field) and,
 // for Business Profile calls, `gbp_link_status` ride along as codeDesc and
 // gbpLinkStatus. The message changes only for the cases below, checked in this
 // order so that one cannot swallow another:
 //   1. GBP_QUOTA_EXCEEDED (any status): Google's quota, with how long to wait.
-//   2. GBP_NOT_LINKED: LF.api's message already says what is wrong and what fixes
+//   2. GBP_NOT_LINKED: the API's message already says what is wrong and what fixes
 //      it, so it is passed through alone instead of inside "Invalid request (400)".
-//      The same for GBP_REAUTH_REQUIRED, but only when the message is LF.api's own
+//      The same for GBP_REAUTH_REQUIRED, but only when the message is the API's own
 //      reconnect guidance. The code also arrives with Google's raw UNAUTHENTICATED
 //      text, which keeps the old wording. The other Business Profile codes
 //      (GBP_PERMISSION_DENIED, GBP_INVALID_REQUEST, GBP_REQUEST_FAILED, GBP_NOT_FOUND)
@@ -378,8 +378,8 @@ export type LocalFalconApiError = Error & {
   unreadable?: true;
 };
 
-// LF.api's rewrite of "The connected Google account requires reauthorization."
-// (gbp_friendly_message in LF.api src/functions/gbp.php): says where to reconnect.
+// The API's rewrite of "The connected Google account requires reauthorization."
+// It says where to reconnect.
 const LF_RECONNECT_GUIDANCE = /needs to be reconnected/i;
 
 const nonEmptyString = (value: unknown): string | undefined =>
@@ -405,11 +405,11 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
   const serverSuffix = serverMessage ? ` (Server: ${serverMessage})` : '';
 
   const effectiveStatus = serverCode || status;
-  // LF.api sends code_desc:false when it has no code, hence strings only.
+  // The API sends code_desc:false when it has no code, hence strings only.
   const codeDesc = nonEmptyString(parsed?.code_desc) ?? nonEmptyString(parsed?.error);
   const gbpLinkStatus = nonEmptyString(parsed?.gbp_link_status);
-  // Status, server message and LF.api's own code ride along so a caller can
-  // branch on what LF.api actually said without re-parsing the text.
+  // Status, server message and the API's own code ride along so a caller can
+  // branch on what the API actually said without re-parsing the text.
   const withDetail = (error: Error): LocalFalconApiError =>
     Object.assign(error, { status: effectiveStatus, serverMessage, codeDesc, gbpLinkStatus });
 
@@ -473,7 +473,7 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
   return withDetail(new Error(`Local Falcon API error: ${status}${serverSuffix}`));
 }
 
-// Unwraps LF.api's standard {code, success, message, parameters, data, field_mask_warnings}
+// Unwraps the API's standard {code, success, message, parameters, data, field_mask_warnings}
 // wrapper down to its `data` payload, AND preserves field_mask_warnings.exceptions[] as
 // a _warnings string array attached to the returned result. Call sites that used to do
 // `return data.data` (silently discarding the warnings siblings) should use this helper.
@@ -1306,7 +1306,7 @@ export async function fetchLocalFalconGoogleBusinessLocations(apiKey: string, ne
 }
 
 /**
- * True when LF.api refused an On-Demand endpoint (e.g. /v1/places) because the
+ * True when the API refused an On-Demand endpoint (e.g. /v1/places) because the
  * account has no On-Demand access: code 401 with a message naming On-Demand.
  * Decided from the status and server message parseApiError attaches, so other
  * 401s (a bad API key), any other status, timeouts and network errors are false.
@@ -1859,11 +1859,10 @@ export async function runLocalFalconScan(
     // eager=1 tells the server-side run-scan handler to cap its completion-wait at
     // 20s instead of 360s. If the scan finishes in <20s we get HTTP 200 with the
     // full report; otherwise HTTP 202 with data.report_key populated so the agent
-    // can poll via getLocalFalconReport. Previously the MCP's 15s timeout consistently
-    // fired before the server responded, so the report_key was never surfaced.
+    // can poll via getLocalFalconReport.
     form.append('eager', '1');
 
-    // Server's eager budget is 20s (runtime_check in LF.api). 25s keeps a 5s margin so
+    // Server's eager budget is 20s. 25s keeps a 5s margin so
     // the MCP's timeout outlasts the server — we capture the 202-with-report_key
     // response instead of aborting into the network-timeout fallback path.
     const SCAN_SUBMIT_TIMEOUT_MS = 25_000;
@@ -1962,7 +1961,7 @@ export async function searchForLocalFalconBusinessLocation(
 /**
  * Says when a business search left matches out because they are already saved.
  *
- * LF.internal's text search counts every match in `data.true_count`, but lists (and
+ * The API's text search counts every match in `data.true_count`, but lists (and
  * counts in `data.count`) only those not yet saved in the account. A short or empty
  * list then reads as "not found" and invites another paid search. When both counts
  * are numbers and true_count is the larger, this adds `already_saved_matches` and
@@ -2027,7 +2026,7 @@ export async function saveLocalFalconBusinessLocationToAccount(
 
     if (!response.ok) {
       const error = parseApiError(response.status, data);
-      // LF.api refuses an Apple location that lacks one of these with a generic
+      // The API refuses an Apple location that lacks one of these with a generic
       // 403 "no permission" message; only its `error` field says which is missing.
       if (error.codeDesc && APPLE_LOCATION_MISSING_FIELD.has(error.codeDesc)) {
         error.message = 'Apple locations need a name, latitude and longitude. Pass name, lat and lng from the search result.';

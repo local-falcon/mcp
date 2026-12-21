@@ -54,8 +54,7 @@ describe("report model/widget field separation", () => {
     expect(widget._warnings).toHaveLength(2);
   });
 
-  // Expected shapes follow LF.api src/functions/masks.php at aa1c15334a633ec41ad4f595be21d307ae2c0215.
-  // This source contract is not proof of which backend commit is deployed.
+  // Expected shapes follow the API's own fieldmask behavior.
   test("null or missing leaves and empty wildcard selections omit the whole branch", () => {
     const data = { location: { name: null, address: "Only address" }, places: {}, rank: false, count: 0, note: "" };
     expect(projectReportFields(data, "location.name,location.missing,places.*.name")).toEqual({});

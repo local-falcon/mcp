@@ -643,7 +643,7 @@ describe("inline Scan Report widget delivery", () => {
   });
 });
 
-// LF.api refuses a Business Profile call on a place the connected Google account
+// The API refuses a Business Profile call on a place the connected Google account
 // doesn't cover with HTTP 400, code_desc GBP_NOT_LINKED and a gbp_link_status. On
 // this profile the raw body reaches neutralFailure before parseApiError runs.
 describe("ChatGPT Business Profile not-linked refusals", () => {
@@ -661,7 +661,7 @@ describe("ChatGPT Business Profile not-linked refusals", () => {
     ["no_permission", RENEW],
     ["invalid_place_id", INVALID_PLACE],
   ];
-  // Real LF.api wording would otherwise fall to the generic "could not complete"
+  // The API's own wording would otherwise fall to the generic "could not complete"
   // text; "plan" and "401" are here to prove this branch is tested first.
   const serverMessage = "This business isn't one of the Google Business Profiles that this user's connected Google account manages. See your plan (401).";
   const refuse = (status?: string) => {
@@ -686,7 +686,7 @@ describe("ChatGPT Business Profile not-linked refusals", () => {
     }
   });
 
-  // When LF.api sends a link that connects a Google account (`gbp_connect_url`),
+  // When the API sends a link that connects a Google account (`gbp_connect_url`),
   // the three refusals a Google account can fix end with it.
   const CONNECT_URL = "https://app.localfalcon.com/oauth-v2/connect?t=abc123.1765400000.0f0f0f";
   const ADD_SENTENCE = `If the user manages it with a different Google account, they can add that account without leaving the chat: give them this link, which leads to Google's own screen and connects the account to this Local Falcon account: ${CONNECT_URL}`;
@@ -815,7 +815,7 @@ describe("ChatGPT unreadable replies", () => {
   });
 });
 
-// LF.api's daily Business Profile limit message names plans and links to pricing,
+// The API's daily Business Profile limit message names plans and links to pricing,
 // which used to route it to the entitlement text. A limit is a limit.
 describe("ChatGPT limits are not entitlements", () => {
   const LIMIT = "Local Falcon's limit for this action has been reached, so it was not run. Wait a while before trying again.";
@@ -870,7 +870,7 @@ describe("ChatGPT limits are not entitlements", () => {
   });
 });
 
-// LF.api echoes the request back as `parameters`. Those are the caller's own words
+// The API echoes the request back as `parameters`. Those are the caller's own words
 // (a search term, a feedback message), not the reason for the failure, so they
 // must not choose which sentence the user gets.
 describe("ChatGPT failure text ignores the echoed request parameters", () => {

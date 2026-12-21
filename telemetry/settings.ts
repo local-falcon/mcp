@@ -1,5 +1,5 @@
 // The kill switch. settings.recording and settings.body_sample_rate are read
-// from mcp-analytics-db every 60 s, so recording can be turned off (or bodies
+// from the analytics database every 60 s, so recording can be turned off (or bodies
 // sampled down) without an env var change, which would restart the MCP and drop
 // every open session.
 

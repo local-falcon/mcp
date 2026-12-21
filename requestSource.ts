@@ -96,8 +96,7 @@ interface PlatformRule {
 
 const PLATFORMS: PlatformRule[] = [
   {
-    // oaiusercontent.com is the widget sandbox (see the MCP Apps notes in
-    // CLAUDE.md); openai-mcp is the connector's own User-Agent.
+    // oaiusercontent.com is the widget sandbox; openai-mcp is the connector's own User-Agent.
     label: "chatgpt",
     hosts: ["chatgpt.com", "chat.openai.com", "openai.com", "oaiusercontent.com"],
     tokens: ["openai", "chatgpt"],

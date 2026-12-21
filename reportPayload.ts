@@ -8,9 +8,8 @@ export const REPORT_WIDGET_META_KEY = "localfalcon/report";
 const isContainer = (value: any): boolean => value !== null && typeof value === "object";
 const entries = (value: any): [string, any][] => value instanceof Map ? [...value] : Object.entries(value);
 
-/** Mirror LF.api's filter_by_mask/deep_merge source contract (masks.php),
- * including null/missing branches and sequential mask merge order. Deployed
- * backend parity still requires verification; don't reinterpret public types.
+/** Mirror the API's fieldmask rules, including null/missing branches and
+ * sequential mask merge order.
  */
 export function projectReportFields(value: any, fieldmask: string): any {
   if (!fieldmask || fieldmask === "0" || fieldmask === "*") return value;

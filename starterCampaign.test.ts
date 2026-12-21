@@ -12,7 +12,7 @@ import { PRICING_URL, sanitizeAccountResponse } from "./chatgptPolicy";
 const NOW = Date.UTC(2026, 11, 6, 21, 0, 0);
 const DAY = 86400;
 
-// Shapes as LF.api v2/account returns them (methods/v2/account/method.php).
+// Shapes as the v2/account endpoint returns them.
 function freeAccount(over: Record<string, unknown> = {}) {
   return {
     success: true,

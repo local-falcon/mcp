@@ -157,7 +157,7 @@ describe("other /v1/places errors behave as before (no fallback)", () => {
   }
 });
 
-// LF.internal's text search counts every match in data.true_count but lists (and counts
+// The API's text search counts every match in data.true_count but lists (and counts
 // in data.count) only the ones not already saved in the account. Without a note, an
 // empty or short list reads as "not found" and invites another 2-credit search.
 describe("business search says when matches were left out because they are already saved", () => {
