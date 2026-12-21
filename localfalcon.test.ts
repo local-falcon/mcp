@@ -429,7 +429,7 @@ describe("isOnDemandRefusal", () => {
     expect(err.message).toBe(`Authentication failed. Check your API key. (Server: ${ON_DEMAND})`);
   });
 
-  test("true for LF.api's On-Demand 401, as a body string or a parsed object", () => {
+  test("true for the API's On-Demand 401, as a body string or a parsed object", () => {
     expect(isOnDemandRefusal(parseApiError(401, JSON.stringify({ code: 401, message: ON_DEMAND })))).toBe(true);
     expect(isOnDemandRefusal(parseApiError(401, { code: 401, message: ON_DEMAND }))).toBe(true);
   });
@@ -453,7 +453,7 @@ describe("isOnDemandRefusal", () => {
   });
 });
 
-// LF.api's machine-readable reason rides on the Error beside the status. Only
+// The API's machine-readable reason rides on the Error beside the status. Only
 // GBP_NOT_LINKED swaps the composed message for the server's own; every other
 // message keeps its wording, because isRetryableError and the heatmap's
 // isPermissionError match on that text.
@@ -484,7 +484,7 @@ describe("parseApiError detail", () => {
     expect(parseApiError(400, { code: 400, code_desc: "A", error: "B", message: "x" }).codeDesc).toBe("A");
   });
 
-  test("LF.api's default code_desc:false, and non-string values, are no code", () => {
+  test("the API's default code_desc:false, and non-string values, are no code", () => {
     for (const body of [{ code: 400, code_desc: false, message: "x" }, { code: 400, code_desc: "", error: 7, message: "x" }, { code: 400, gbp_link_status: false, message: "x" }, "plain text"]) {
       const e = parseApiError(400, body);
       expect(e.codeDesc).toBeUndefined();

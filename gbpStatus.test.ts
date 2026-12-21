@@ -4,7 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 
 // A Business Profile call on a place the connected Google account doesn't cover is
-// refused by LF.api with HTTP 400, code_desc GBP_NOT_LINKED and a gbp_link_status
+// refused by the API with HTTP 400, code_desc GBP_NOT_LINKED and a gbp_link_status
 // saying why. Every refusal must stay an error: the six write tools return whatever
 // the request gives them after the approval gate has passed, so a non-error reply
 // would make a refused edit look done. External I/O is replaced at the HTTP
@@ -90,7 +90,7 @@ function notLinked(status?: string) {
 const CREATE_POST = { action: "create", placeId: PLACE, summary: "Open late on Fridays" };
 const DELETE_POST = { action: "delete", placeId: PLACE, postId: "post-1" };
 
-describe("a not-linked Business Profile read stays an error with LF.api's own message", () => {
+describe("a not-linked Business Profile read stays an error with the API's own message", () => {
   for (const status of ["not_managed", "no_google", "importing"]) {
     test(`${status}: the server message, then that this is expected`, async () => {
       const message = notLinked(status);
@@ -180,18 +180,18 @@ describe("a refused Business Profile write never looks done", () => {
   });
 });
 
-// LF.api sends LF.internal's reason as code_desc with HTTP 400. Only where its
+// The API sends the reason as code_desc with HTTP 400. Only where its
 // message already tells the user what to do is it shown alone; the rest keep the
 // "Invalid request (400). (Server: ...)" wording.
 describe("other Business Profile refusal codes", () => {
-  // LF.api src/functions/gbp.php gbp_friendly_message(), for "requires reauthorization".
+  // The API's own wording for "requires reauthorization".
   const RECONNECT = "The Google account linked to this business needs to be reconnected before its live Google profile can be read or edited: reconnect it under Account > Connected Accounts (https://app.localfalcon.com/account/connected-accounts). Ranking scans and reports for this business keep working without it.";
   const refuse = (codeDesc: string, message: string) => {
     responseStatus = 400;
     responseBody = { code: 400, code_desc: codeDesc, success: false, message, parameters: { place_id: PLACE }, data: [] };
   };
 
-  test("GBP_REAUTH_REQUIRED with LF.api's reconnect guidance: that guidance alone", async () => {
+  test("GBP_REAUTH_REQUIRED with the API's reconnect guidance: that guidance alone", async () => {
     refuse("GBP_REAUTH_REQUIRED", RECONNECT);
     const client = await connect();
     const result: any = await client.callTool({ name: "getLocalFalconGbpProfile", arguments: { placeId: PLACE } });

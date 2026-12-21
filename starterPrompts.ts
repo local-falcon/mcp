@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 // Starter prompts (normal profile only; ChatGPT ignores MCP prompts and its
 // starters are in the plugin package).
 
-/** Approved wording (David, 2026-12-14). The text is the one message sent when a user picks the prompt. */
+/** Approved wording, pinned by starterPrompts.test.ts. The text is the one message sent when a user picks the prompt. */
 export const STARTER_PROMPTS = [
   {
     name: "scan-report-latest",

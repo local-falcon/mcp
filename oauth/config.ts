@@ -1,12 +1,11 @@
 /**
  * OAuth 2.0 Configuration for LocalFalcon MCP Server
  *
- * Client credentials are hardcoded as per requirements.
- * Update clientId and clientSecret with actual values before deployment.
+ * The client ID is public. The client secret comes from OAUTH_CLIENT_SECRET.
  */
 
 export const OAUTH_CONFIG = {
-  // Client credentials (hardcoded)
+  // Client credentials
   clientId: "74e0d6e848652234efed.localfalconapps.com",
   clientSecret: process.env.OAUTH_CLIENT_SECRET || '',
 

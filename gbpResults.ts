@@ -4,7 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 // Business Profile replies whose HTTP status does not tell the whole story
 // ════════════════════════════════════════════════════════════════════════════
 //
-// LF.api answers some /gbp/* calls with HTTP 200 and success:true while the
+// The API answers some /gbp/* calls with HTTP 200 and success:true while the
 // useful part of the answer sits inside `data`. The tool handlers in server.ts
 // pass such a reply through these helpers so the result says what happened.
 // Everything here is built from the reply alone and adds response data only: no
@@ -14,7 +14,7 @@ function jsonResult(resp: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
 }
 
-// Keyed on LF.internal's machine-readable `error`, never on its `message`,
+// Keyed on the API's machine-readable `error`, never on its `message`,
 // which for a refusal by Google is Google's own text.
 const REPLY_FAILURE_REASONS: Record<string, string> = {
   GBP_NOT_LINKED: "this location is not connected to Google",

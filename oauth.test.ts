@@ -5,7 +5,7 @@ import { checkRedirectUri, resetTrustedDomainCache } from "./oauth/clientStore";
 // codes: the server issues one shared static client_id by design, so the
 // upstream consent screen cannot distinguish a legitimate integration from an
 // attacker's. These cases pin the boundaries named in clientStore.ts's own doc
-// comment, which previously had no coverage at all.
+// comment.
 
 afterEach(() => {
   delete process.env.ADDITIONAL_TRUSTED_REDIRECT_DOMAINS;

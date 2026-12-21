@@ -73,7 +73,7 @@ async function save(args: Record<string, unknown>, profile: "normal" | "chatgpt"
 describe("saveLocalFalconBusinessLocationToAccount gives the real reason", () => {
   for (const code of ["MISSING_NAME", "MISSING_LAT", "MISSING_LNG"]) {
     test(`a 403 with error ${code} says what an Apple location needs`, async () => {
-      // LF.api answers every one of these with a generic permission message.
+      // The API answers every one of these with a generic permission message.
       reply = { status: 403, body: { code: 403, code_desc: false, success: false, message: "You do not have permission to access this resource.", error: code, parameters: {}, data: [] } };
       const { result, text } = await save({ platform: "apple", placeId: "I-apple-fixture" });
       expect(result.isError).toBe(true);
@@ -124,7 +124,7 @@ describe("saveLocalFalconBusinessLocationToAccount gives the real reason", () =>
 
 // With the catch gone, the ChatGPT profile's own failure policy answers.
 describe("ChatGPT profile: a failed save is an error with a neutral text", () => {
-  // LF.api words a missing Apple field as a permission problem, so this used to
+  // The API words a missing Apple field as a permission problem, so this used to
   // answer "not authorized". Only the raw `error` field says what is missing.
   for (const code of ["MISSING_NAME", "MISSING_LAT", "MISSING_LNG"]) {
     test(`403 ${code} says what an Apple location needs`, async () => {

@@ -1,7 +1,6 @@
 // MCP Analytics recorder: what the recorder emits.
 //
-// The rows mirror the tables in mcp-analytics-db (see the mcp-analytics repo,
-// db/001_schema.sql). Links between tables are logical, so one lost row never
+// The rows mirror the tables in the analytics database. Links between tables are logical, so one lost row never
 // blocks a batch.
 
 export type Platform =
@@ -87,7 +86,7 @@ export interface ApiCallInput {
   status?: number;
   error?: string;
   /**
-   * For a 4xx/5xx answer: LF.api's code_desc, plus its gbp_link_status when it
+   * For a 4xx/5xx answer: the API's code_desc, plus its gbp_link_status when it
    * sent one ("GBP_NOT_LINKED:no_permission"). Recorded on every such call,
    * not only the body-sampled ones. Transport failures stay in `error`.
    */

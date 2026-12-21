@@ -3,13 +3,8 @@
  *
  * A refresh token is the API key it renews, plus an issue time and a unique id,
  * encrypted with AES-256-GCM under a server secret. Nothing needs to be stored to
- * redeem one, so tokens survive deploys, restarts and OOM cycles, and every client
+ * redeem one, so tokens survive deploys and restarts, and every client
  * holds its own token independent of the account's other connections.
- *
- * Previously tokens lived in an in-memory Map, and issuing one deleted every other
- * token for the same API key. A restart, or another client logging in on the same
- * account, therefore invalidated a client's refresh token, and clients that honour
- * `expires_in` (Grok) were sent back to the login screen roughly daily.
  *
  * What stays in memory is best-effort only: which token ids have been redeemed
  * (replay detection) and which API keys were revoked. The durable guard is the

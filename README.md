@@ -12,16 +12,11 @@
   <a href="https://www.npmjs.com/package/@local-falcon/mcp"><img src="https://img.shields.io/npm/v/@local-falcon/mcp.svg" alt="npm version"></a>
   <a href="https://github.com/local-falcon/mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg" alt="Node.js"></a>
-  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.8-blue.svg" alt="TypeScript"></a>
   <a href="https://www.localfalcon.com"><img src="https://img.shields.io/badge/Local%20Falcon-Website-red" alt="Local Falcon"></a>
   <a href="https://docs.localfalcon.com"><img src="https://img.shields.io/badge/API%20Docs-docs.localfalcon.com-green" alt="API Docs"></a>
 </p>
 
----
-
-## AI Visibility and Local Search Intelligence MCP Server
-
-[Local Falcon](https://www.localfalcon.com/) is an AI visibility and local search intelligence platform that tracks business visibility across AI search platforms, Google Maps, and Apple Maps. This MCP server is implemented in TypeScript using the official MCP SDK and exposes Local Falcon scanning, tracking, reporting, and connected Google Business Profile management to MCP clients.
+[Local Falcon](https://www.localfalcon.com/) tracks how visible a business is across AI search platforms, Google Maps, and Apple Maps. This server gives MCP clients access to its scans, tracking and reports, and to connected Google Business Profiles.
 
 ---
 
@@ -36,15 +31,13 @@
 
 ---
 
-## Prerequisites
+## Connect
 
-- [Node.js](https://nodejs.org/) 20 or newer (install the LTS version)
-
-## Authentication
+Most people should use the hosted server at `https://mcp.localfalcon.com`. There is nothing to install: you need a Local Falcon account and an MCP client. [Node.js](https://nodejs.org/) 20 or newer is needed only for `mcp-remote` or to run the server on your own computer.
 
 ### OAuth (Recommended)
 
-OAuth is the recommended way to connect to the Local Falcon MCP server. It provides a secure, token-based authentication flow — no API key management required. You'll be redirected to Local Falcon to authorize access, and tokens are handled automatically.
+You sign in to Local Falcon and approve access. There is no API key to manage.
 
 1. Set the URL to `https://mcp.localfalcon.com`
 2. Set **Authentication** to **OAuth**
@@ -101,15 +94,13 @@ To use your API key instead, send it as a Bearer token:
 
 ## Running via Remote (SSE — Legacy)
 
-**The /sse endpoint is considered legacy and will be removed in a future version. Use `https://mcp.localfalcon.com` (Streamable HTTP) instead.**
-
-Use the same configuration as above with the URL `https://mcp.localfalcon.com/sse`.
+The `/sse` endpoint is for older clients that do not support Streamable HTTP. Use the same configuration as above with the URL `https://mcp.localfalcon.com/sse`. New setups should use `https://mcp.localfalcon.com`.
 
 ## Running via STDIO
 
-**One-click install:** Download the latest `.mcpb` bundle from [Releases](https://github.com/local-falcon/mcp/releases) and open it in Claude Desktop. For manual installation, follow the steps below.
+**Claude Desktop:** download the latest `.mcpb` bundle from [Releases](https://github.com/local-falcon/mcp/releases) and open it.
 
-For local installations, first install the package:
+**Other clients:** install the package in a folder of your choice, then point your client at it. This needs Node.js 20 or newer and your Local Falcon API key.
 
 ```bash
 mkdir lf-mcp
@@ -117,7 +108,8 @@ cd lf-mcp
 npm i @local-falcon/mcp
 ```
 
-For MacOS/Unix:
+macOS and Linux (use the full path to your folder):
+
 ```json
 {
   "mcpServers": {
@@ -132,7 +124,8 @@ For MacOS/Unix:
 }
 ```
 
-For Windows:
+Windows:
+
 ```json
 {
   "mcpServers": {
@@ -254,8 +247,6 @@ All tools explicitly declare the three MCP annotation hints. Hints describe beha
 * **listLocalFalconFeedback**: Lists the account's submissions and their status: `new`, `triaged`, `in_progress`, `resolved`, `closed` or `wont_fix`.
 * **getLocalFalconFeedback**: Retrieves one submission in full. Its screenshot links expire after 15 minutes.
 
----
-
 ### Manage Google Business Profile
 
 Act on the **live** Google Business Profile behind a location, not on Local Falcon report data. All require the location to be connected to a Google account in your Local Falcon dashboard.
@@ -284,7 +275,17 @@ Act on the **live** Google Business Profile behind a location, not on Local Falc
 
 #### Destructive GBP actions require the user's approval
 
-Deleting a post, media item, review reply or action link, wholesale-replacing services, setting attributes, marking a profile `CLOSED_PERMANENTLY`, and clearing or wholesale-replacing a field through `updateLocalFalconGbpProfile` (`clear` or `replace` on details or hours) are gated by the server before anything is sent to Google. In clients that support MCP elicitation, the server shows the user an approval dialog and proceeds only on an explicit accept. If the dialog is not answered in time (10 seconds on the hosted server and 45 seconds over STDIO by default), or cannot be delivered, the tool falls back to the token flow described next, and an unanswered dialog is never treated as approval. In other clients the tool first returns a `confirmation_required` preview describing the exact operation, with a single-use `confirmationToken` that expires after 10 minutes; the AI must show that preview to the user and call the tool again with identical arguments plus the token only after the user approves. A token issued for different arguments, already used, or expired is refused. A client that cannot send the token (its stored copy of the tool inputs predates the field) gets the same preview without one, and confirms by sending the identical call again after the user approves. The API's own literal confirmation tokens are still supplied by the server once approval is obtained.
+The server asks for approval before it sends any of these to Google:
+
+* deleting a post, media item, review reply or action link
+* replacing the whole service list, or setting attributes
+* marking a profile `CLOSED_PERMANENTLY`
+* clearing or replacing a whole field with `updateLocalFalconGbpProfile` (`clear` or `replace` on details or hours)
+
+How approval works depends on the client:
+
+* **Clients that support MCP elicitation** show the user an approval dialog. The change is made only if the user accepts. An unanswered dialog is never treated as approval.
+* **Other clients** get a `confirmation_required` preview of the exact change. The AI shows it to the user and repeats the call only after the user approves, normally with the single-use `confirmationToken` from the preview. An approval covers only that exact request and expires after 10 minutes.
 
 ## Skills
 
@@ -335,17 +336,14 @@ npm run start:http        # HTTP mode with OAuth
 npm run start:HTTPAndSSE  # Both SSE and HTTP
 ```
 
-
 ---
-
 
 ## License
 
 MIT
 
----
-
 ## Acknowledgments
+
 - [Local Falcon API Documentation](https://docs.localfalcon.com)
 - [Model Context Protocol (MCP)](https://github.com/modelcontextprotocol)
 - [@modelcontextprotocol/sdk](https://www.npmjs.com/package/@modelcontextprotocol/sdk) (Anthropic MCP SDK)

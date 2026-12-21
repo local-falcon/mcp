@@ -17,13 +17,12 @@ RUN npm run build
 #    deployment relying on the bare command was overriding it elsewhere.
 #
 # 2. --max-old-space-size must be set. V8's default old-space ceiling is ~2 GB
-#    regardless of how much memory the container has, so a 16 GB instance would
-#    still hit a JavaScript heap OOM at ~2 GB with ~14 GB unused. Each live MCP
-#    session retains ~1.3 MB (one McpServer per session; the SDK forbids sharing
-#    one), so the ceiling is what bounds session capacity.
+#    regardless of how much memory the container has. Each live MCP session keeps
+#    its own McpServer (the SDK forbids sharing one), so the ceiling is what
+#    bounds session capacity.
 #
 # Override the value for a smaller instance — keep it comfortably under the
-# container limit so V8 does the GC rather than the kernel doing an OOM-kill.
+# container limit so V8 does the GC before the container limit is reached.
 ENV NODE_OPTIONS="--max-old-space-size=12288"
 
 CMD ["node", "/app/dist/index.js", "HTTPAndSSE"]

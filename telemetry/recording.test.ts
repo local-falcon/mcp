@@ -246,8 +246,8 @@ describe("a recorded tool call", () => {
 });
 
 // After the rate-limiter timing test above, so these calls don't use up its 5-per-second window.
-describe("LF.api error codes", () => {
-  test("an LF.api error keeps its code_desc and GBP reason as error_code, even when the body isn't sampled", async () => {
+describe("API error codes", () => {
+  test("an API error keeps its code_desc and GBP reason as error_code, even when the body isn't sampled", async () => {
     const { live, sql } = await startLive(0);
     responses = [{ status: 400, body: { code: 400, code_desc: "GBP_NOT_LINKED", gbp_link_status: "no_permission", success: false, message: "When this user signed in with Google..." } }];
     const { client } = await connect("normal");
@@ -275,7 +275,7 @@ describe("LF.api error codes", () => {
     expect(apiCall[14]).toBeNull();
   });
 
-  test("apiErrorCode reads code_desc and the GBP reason, and ignores bodies that aren't LF.api JSON", () => {
+  test("apiErrorCode reads code_desc and the GBP reason, and ignores bodies that aren't the API's JSON", () => {
     expect(apiErrorCode(JSON.stringify({ code_desc: "GBP_NOT_LINKED", gbp_link_status: "not_managed" }))).toBe("GBP_NOT_LINKED:not_managed");
     expect(apiErrorCode(JSON.stringify({ code_desc: "GBP_REAUTH_REQUIRED" }))).toBe("GBP_REAUTH_REQUIRED");
     expect(apiErrorCode(JSON.stringify({ success: false, message: "busy" }))).toBeUndefined();

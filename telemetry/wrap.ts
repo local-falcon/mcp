@@ -403,7 +403,7 @@ export function endApiCall(call: PendingApiCall | undefined, response: Response)
     call.durationMs = performance.now() - call.t0;
     call.contentType = response.headers?.get?.("content-type") ?? undefined;
     // A 4xx/5xx is waited on even when its body isn't sampled: the error code
-    // LF.api puts in it is kept (the body itself only when sampled).
+    // the API puts in it is kept (the body itself only when sampled).
     if (!call.keepBodies && !isErrorStatus(call.status)) return finishApiCall(call);
     pendingByResponse.set(response, call);
     // Error paths read the body with res.text() (or res.json()) instead of
@@ -456,8 +456,8 @@ function isErrorStatus(status: number | undefined): boolean {
 }
 
 /**
- * LF.api's code_desc from an error body, with its gbp_link_status when present
- * ("GBP_NOT_LINKED:no_permission"). Undefined for a body that isn't LF.api JSON.
+ * The API's code_desc from an error body, with its gbp_link_status when present
+ * ("GBP_NOT_LINKED:no_permission"). Undefined for a body that isn't the API's JSON.
  */
 export function apiErrorCode(raw: string): string | undefined {
   let body: any;

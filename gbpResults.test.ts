@@ -2,7 +2,7 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-// LF.api answers a review-reply call with HTTP 200 and success:true even when
+// The API answers a review-reply call with HTTP 200 and success:true even when
 // some or all of the replies were refused, so the tool has to read the counts
 // itself. External I/O is replaced at the HTTP boundary: no test can reach the
 // live API.

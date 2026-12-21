@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { v7 as uuidv7 } from "uuid";
 
-// Runs against a real Postgres loaded with mcp-analytics db/001_schema.sql.
+// Runs against a real Postgres loaded with the analytics schema.
 // Skipped unless MCPA_TEST_DATABASE_URL is set, e.g.
 //   MCPA_TEST_DATABASE_URL=postgres://localhost:5432/mcpa_test bun test telemetry/writer.pg.test.ts
 // The test truncates the recorder tables in that database.

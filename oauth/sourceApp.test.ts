@@ -2,9 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { SOURCE_APPS, sourceAppForRedirectUri } from "./sourceApp";
 import { generateAuthorizationUrl } from "./oauthClient";
 
-// source_app is stored on customer accounts by LF.app, which drops any value
-// outside its own allowlist. These pin the redirect hosts we actually see
-// (built-in allowlist + ADDITIONAL_TRUSTED_REDIRECT_* on Render) to labels.
+// Local Falcon drops any source_app value outside its own allowlist. These pin
+// each AI app's redirect host to its label.
 
 describe("sourceAppForRedirectUri", () => {
   const cases: Array<[string, string]> = [
@@ -61,7 +60,7 @@ describe("sourceAppForRedirectUri", () => {
     expect(sourceAppForRedirectUri("https://evilchatgpt.com/cb")).toBe("other");
   });
 
-  test("every label is in the allowlist LF.app accepts", () => {
+  test("every label is in the allowlist Local Falcon accepts", () => {
     for (const [uri] of cases) {
       expect(SOURCE_APPS as readonly string[]).toContain(sourceAppForRedirectUri(uri));
     }

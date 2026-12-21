@@ -38,29 +38,18 @@ import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/
 //      reconnect between the preview and the approval, and a per-session token
 //      store refused every such approval.
 //
-//   3. Preview → identical call (same step, without the token). A client whose
-//      stored copy of the tool inputs predates confirmationToken cannot send
-//      the field at all: its own tooling refuses it before the call leaves
-//      (observed 2026-12-10). For the request sources named in
-//      GBP_REPEAT_CONFIRM_SOURCES (default: muse) the preview carries no token
-//      and the identical call, sent again between REPEAT_MIN_GAP_MS and the
-//      token TTL later, is the approval. It is bound to the same account and
-//      the same arguments and is used up once accepted. This is weaker than a
-//      token: a token cannot be produced by repeating a call, so an assistant
-//      that repeats itself without asking would be approved here. It is meant
-//      for a client that puts its own approval prompt in front of every write,
-//      but it is selected by the request source the client declares, which is
-//      not proof of that. (It is no security boundary either way: whoever
-//      holds the API key can call the API directly.) Every other client keeps
-//      paths 1 and 2 unchanged.
+//   3. Preview → identical call (same step, without the token). For clients that
+//      cannot send confirmationToken. For the request sources named in
+//      GBP_REPEAT_CONFIRM_SOURCES the preview carries no token, and the identical
+//      call, sent again between REPEAT_MIN_GAP_MS and the token TTL later, is the
+//      approval. It is bound to the same account and the same arguments and is
+//      used up once accepted. Every other client keeps paths 1 and 2 unchanged.
 //
 // Path 1 falls back to path 2 when the dialog goes unanswered for the elicit
 // timeout, or the request fails. Advertising elicitation does not guarantee the
-// request can be delivered: on 2026-09-28 the claude.ai connector proxy in front
-// of Claude Code passed the client's elicitation capability through to staging
-// but never relayed the server's request, so every destructive call there hung
-// until the client gave up. Refusing in that case would make those actions
-// unusable; falling back keeps the model-mediated confirm step. No answer is
+// request can be delivered: a proxy between the client and this server may pass
+// the capability through without relaying the request. Refusing in that case
+// would make those actions unusable; falling back keeps the confirm step. No answer is
 // never treated as approval: the SDK cancels the dialog request on timeout
 // (notifications/cancelled), a late accept lands on a request id the server has
 // already forgotten, and by then this call has already returned the preview.

@@ -47,7 +47,7 @@ export function textError(message: string): CallToolResult {
 function failureText(value: unknown): string {
   if (value instanceof Error) return value.message;
   if (typeof value === "string") return value;
-  // LF.api echoes the request back as `parameters`. That is the caller's own
+  // The API echoes the request back as `parameters`. That is the caller's own
   // text (a search term, a feedback message), not the reason for the failure,
   // so a word in it such as "plan" or "per hour" must not pick the sentence.
   // Everything else in the body is still read.
@@ -74,7 +74,7 @@ const GBP_NOT_CONNECTED = "This business isn't connected for live Google Busines
 const GBP_IMPORTING = "Local Falcon is still importing this account's Google Business Profiles. Try again in a minute.";
 const GBP_RENEW_ACCESS = "Local Falcon's access to this account's Google Business Profiles needs to be renewed. Reconnect Local Falcon in this app and sign in with Google again.";
 const GBP_INVALID_PLACE_ID = "That isn't a valid Google Place ID. Use a Place ID from the account's saved locations.";
-// With a link that connects a Google account (`gbp_connect_url` from LF.api), the
+// With a link that connects a Google account (`gbp_connect_url` from the API), the
 // three refusals a Google account can fix end with it. The renewal text then
 // drops its "Reconnect Local Falcon in this app" sentence: reconnecting signs the
 // user in again, which the link makes unnecessary.
@@ -86,11 +86,11 @@ const gbpRenewAccessSentence = (url: string): string =>
   `The user can renew it without leaving the chat: give them this link, which leads to Google's own screen, and ask them to choose the same Google account: ${url}`;
 
 /**
- * LF.api's refusal of a Business Profile call on a place the connected Google
+ * The API's refusal of a Business Profile call on a place the connected Google
  * account doesn't cover: `code_desc: "GBP_NOT_LINKED"` plus `gbp_link_status`.
  * Read from the raw response body, because on this profile the failure is
  * raised from the parsed body before the API client builds its own error.
- * `gbp_connect_url`, when LF.api sends one, is the link that connects a Google
+ * `gbp_connect_url`, when the API sends one, is the link that connects a Google
  * account; it is used only for not_managed, no_permission and reauth, and only
  * when it passes isConnectUrl.
  */
@@ -121,7 +121,7 @@ const APPLE_LOCATION_MISSING_FIELD = new Set(["MISSING_NAME", "MISSING_LAT", "MI
  * body, where the message would send them to the wrong sentence:
  *   - `code_desc: "GBP_QUOTA_EXCEEDED"`: Google's own quota. Its message is
  *     Google's text and varies.
- *   - `error: "MISSING_NAME" | "MISSING_LAT" | "MISSING_LNG"`: LF.api refusing to
+ *   - `error: "MISSING_NAME" | "MISSING_LAT" | "MISSING_LNG"`: the API refusing to
  *     save an Apple location that lacks one of them. Its message is a generic
  *     "no permission" one. Only `/v2/locations/add` sends these codes.
  */
@@ -135,7 +135,7 @@ function codedRefusalText(value: unknown): string | undefined {
 
 export function neutralFailure(value: unknown): CallToolResult {
   if (value instanceof ChatGptApiFailure) return value.result;
-  // First, so wording inside LF.api's message cannot route it to another branch.
+  // First, so wording inside the API's message cannot route it to another branch.
   const coded = gbpNotLinkedText(value) ?? codedRefusalText(value);
   if (coded) return textError(coded);
   const detail = failureText(value);
@@ -145,7 +145,7 @@ export function neutralFailure(value: unknown): CallToolResult {
       ? `This action requires ${amounts.required} existing Local Falcon credits. Your account currently has ${amounts.available} available credits, so the action was not run.`
       : INSUFFICIENT_CREDITS);
   }
-  // A per-day or per-hour limit is a limit even when LF.api's message goes on to
+  // A per-day or per-hour limit is a limit even when the API's message goes on to
   // mention plans (the daily Business Profile limit does), so it is tested first.
   if (/per 24 hours|per hour/i.test(detail)) {
     return textError(LIMIT_REACHED);

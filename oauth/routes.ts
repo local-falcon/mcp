@@ -45,8 +45,7 @@ export { revokeRefreshTokensForApiKey };
  *
  * Re-validating at delivery time — not just at /oauth/authorize — keeps the
  * policy anchored to the moment the code leaves our control, so a state entry
- * that was poisoned, or stored before a policy tightening, cannot be used to
- * forward a code to a destination the current policy forbids.
+ * never forwards a code to a destination the current policy forbids.
  */
 function isDeliverableRedirect(uri: string): boolean {
   const decision = checkRedirectUri(uri);
@@ -152,10 +151,7 @@ function sendNoncedPage(res: Response, status: number, build: (nonce: string) =>
 /**
  * Generate the page shown when an authorization request cannot be completed.
  *
- * This page carries NO script. It used to relay the outcome — including the
- * authorization code — to `window.opener` via postMessage with a '*' target
- * origin; see handleCallback for why that was removed. With nothing left for a
- * script to do, it is served with `script-src 'none'`.
+ * This page carries NO script, and is served with `script-src 'none'`.
  */
 function generateErrorPage(error: string, errorDescription: string): string {
   return `<!DOCTYPE html>
@@ -301,8 +297,7 @@ async function handleAuthorize(req: Request, res: Response): Promise<void> {
 
     // The state key is client-supplied, so an existing entry may belong to a
     // different in-flight authorization. Refusing to repoint a live state at a
-    // new destination prevents an attacker who can guess a victim's state value
-    // from redirecting that victim's code elsewhere. An identical retry (same
+    // new destination keeps each code with the flow that asked for it. An identical retry (same
     // destination, e.g. the user reloading the authorize URL) is still fine.
     const existing = stateStore.get(state);
     if (existing && existing.clientRedirectUri !== clientRedirectUri) {
@@ -409,7 +404,7 @@ async function handleCallback(req: Request, res: Response): Promise<void> {
   // The URI was already validated at /oauth/authorize; it is re-checked here
   // because this is the point where the code actually leaves our control. That
   // makes the policy enforced at the delivery point rather than only at the
-  // entry point, so a poisoned or stale state entry still cannot exfiltrate.
+  // entry point.
   if (storedState.clientRedirectUri) {
     if (!isDeliverableRedirect(storedState.clientRedirectUri)) {
       sendStaticPage(res, 400, generateErrorPage(
@@ -428,16 +423,9 @@ async function handleCallback(req: Request, res: Response): Promise<void> {
 
   // No redirect_uri in state means there is nowhere safe to deliver the code.
   //
-  // This branch previously called window.opener.postMessage(payload, '*'), which
-  // broadcast the authorization code to whatever origin happened to have opened
-  // the popup. Any site could open /oauth/authorize, wait for the user to
-  // approve, read the code out of its own message handler and redeem it for that
-  // user's LocalFalcon API key.
-  //
-  // It cannot be repaired by naming a target origin: this code path runs
-  // precisely because the client supplied no redirect_uri, so no client origin
-  // is known. /oauth/authorize now rejects requests without one, so arriving
-  // here means a hand-crafted request or a tampered state entry.
+  // It is never handed to window.opener: no client origin is known here, so there
+  // is no origin to name. /oauth/authorize rejects requests without a
+  // redirect_uri, so a normal flow does not reach this branch.
   console.error("[OAuth] Refusing to deliver authorization code: no redirect_uri in state");
   sendStaticPage(res, 400, generateErrorPage(
     "invalid_request",

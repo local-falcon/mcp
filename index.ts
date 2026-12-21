@@ -86,21 +86,15 @@ interface SessionData {
 // ── Session memory budget ────────────────────────────────────────────────
 //
 // Each live session retains its own McpServer: getServer() registers 60 or 63
-// tools with their Zod schemas and descriptions per session, measured at
-// ~1.28 MB retained. The SDK forbids sharing one instance — Protocol.connect()
+// tools per session. The SDK forbids sharing one instance — Protocol.connect()
 // throws "Already connected to a transport… use a separate Protocol instance
-// per connection" — so the main lever is how many sessions are resident.
-// That figure pre-dates sharing the tools' Zod schemas across sessions
-// (sharedSchema in server.ts), which removes most of it; re-measure before
-// relying on it to size MAX_SESSIONS.
+// per connection" — so the main lever is how many sessions are resident. The
+// tools' Zod schemas are shared across sessions (sharedSchema in server.ts).
 //
-// Session creation is otherwise unbounded: a client re-initializing gets a
-// fresh session ID each time and abandons the previous one, and auto-recovery
-// restores a transport up to AUTO_RECOVERY_MAX_PER_KEY times per minute. Without a cap
-// that grows until V8's heap ceiling is hit, which is what produced the ~50h
-// OOM cycle. Note the ceiling is V8's, not the container's: with no
-// --max-old-space-size the default is ~2 GB regardless of how much RAM the box
-// has, so see the Dockerfile for the matching flag.
+// A client that re-initializes gets a fresh session ID each time and abandons
+// the previous one, so the number of sessions is capped. V8's heap ceiling is
+// separate from the container's: with no --max-old-space-size the default is
+// ~2 GB however much RAM the box has. See the Dockerfile for the matching flag.
 const MAX_SESSIONS = parseInt(process.env.MAX_SESSIONS ?? "2000", 10);
 
 // Session inactivity timeout. Sessions are deliberately not dropped when an SSE
@@ -113,22 +107,21 @@ const SESSION_INACTIVITY_TIMEOUT_MS = parseInt(
   10
 );
 
-// How often to check for inactive sessions. Must be well under the timeout:
-// previously an 8h timeout was swept hourly, so a dead session could sit for 9h.
+// How often to check for inactive sessions. Must be well under the timeout.
 const INACTIVITY_CHECK_INTERVAL_MS = parseInt(
   process.env.INACTIVITY_CHECK_INTERVAL_MS ?? String(5 * 60 * 1000), // 5 minutes
   10
 );
 
 // Log a warning when memory passes this fraction of its ceiling, so memory
-// pressure is visible in the logs before it becomes an OOM. The ceiling is the
+// pressure is visible in the logs early. The ceiling is the
 // instance's memory limit when that is known (see memoryLimit.ts), compared
 // with resident memory; otherwise it is V8's heap limit, compared with heap use.
 const HEAP_WARN_RATIO = 0.8;
 
 // Full request/response payload logging. Off by default: scan responses are
 // megabyte-class and JSON.stringify(x, null, 2) roughly doubles them, and
-// console.log to a pipe (Render captures stdout) queues on the heap with no
+// console.log to a pipe queues on the heap with no
 // bound if the log consumer applies backpressure.
 const DEBUG_PAYLOAD_LOGGING = process.env.DEBUG_PAYLOAD_LOGGING === "true";
 
@@ -378,8 +371,7 @@ type AsyncRequestHandler = (req: Request, res: Response) => Promise<void>;
  * enforces; when it is known, resident memory is compared with it. V8's own
  * heap limit (--max-old-space-size, roughly 2 GB by default on Node no matter
  * how much RAM the container has) is used only when the instance's limit is
- * unknown. Surfacing the ratio makes an approaching OOM visible instead of it
- * presenting as an unexplained restart.
+ * unknown.
  */
 const reportHeapPressure = (sessionCount: number): void => {
   const { heap_size_limit } = v8.getHeapStatistics();
@@ -446,8 +438,8 @@ export class SessionManager {
       requestSource: data.requestSource?.value ?? 'unresolved',
     });
 
-    // Enforce the memory budget before inserting. Each session costs ~1.28 MB
-    // in retained McpServer state, so an unbounded map is an unbounded heap.
+    // Enforce the memory budget before inserting. Each session retains
+    // its own McpServer, so the map must be bounded.
     this.evictToFit(sessionId);
 
     this.retired.delete(sessionId);
@@ -546,11 +538,9 @@ export class SessionManager {
   /**
    * Drop a transport from the map and close it.
    *
-   * remove() previously only deleted the map entry. Closing matters because the
-   * SDK arms a keep-alive timer per Streamable HTTP SSE stream and retains the
-   * stream controller and Express response — dropping the reference alone leaves
-   * those reachable until the transport itself is collected. Only the inactivity
-   * checker closed explicitly; every other removal path leaked. The closed
+   * Closing matters because the SDK arms a keep-alive timer per Streamable HTTP
+   * SSE stream and retains the stream controller and Express response: dropping
+   * the reference alone leaves those reachable. The closed
    * transport is then detached from its server (see detachTransport). Safe to
    * call more than once.
    */
@@ -672,8 +662,7 @@ export class SessionManager {
   }
 }
 
-// Muse server verification challenge (Technical details, step 2 "Verify
-// server"), created 2026-12-14. Served at /.well-known/muse-challenge/<token>.
+// Muse server verification challenge, served at /.well-known/muse-challenge/<token>.
 const MUSE_CHALLENGE_TOKEN = "8d9bc5a1cbcad015f569f803c5298c33a62df4f6a41e738784b268946b3ddf51";
 
 // OAuth 2.1 Token Verifier — used by requireBearerAuth middleware
@@ -764,8 +753,7 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
   });
 
   // Exposes heap and session figures so memory growth is diagnosable from
-  // outside the process. Previously this reported only uptime and a session
-  // count, which was not enough to tell a leak from a high baseline.
+  // outside the process.
   app.get("/healthz", (_req: Request, res: Response): void => {
     const { heap_size_limit } = v8.getHeapStatistics();
     const { heapUsed, heapTotal, rss, external } = process.memoryUsage();
@@ -797,11 +785,9 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
   });
 
   // Discovery metadata must not be cacheable by a shared cache: the base URL
-  // can legitimately differ per trusted host, and an intermediary retaining one
-  // client's copy for another is the amplification path that made
-  // X-Forwarded-Host poisoning a cross-user issue rather than a self-inflicted
-  // one. Express otherwise sets an ETag on these JSON responses with no
-  // Cache-Control and no Vary.
+  // can legitimately differ per trusted host, so one client's copy must not be
+  // served to another. Express otherwise sets an ETag on these JSON responses
+  // with no Cache-Control and no Vary.
   const noStore = (res: Response): void => {
     res.set("Cache-Control", "no-store");
     res.set("Vary", "X-Forwarded-Host, X-Forwarded-Proto, Host");
@@ -873,12 +859,9 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
     // The authoritative check runs at /oauth/authorize and again at
     // /oauth/callback before the code is delivered.
     //
-    // This endpoint nonetheless answers consistently with that policy. It
-    // previously accepted an untrusted-host redirect_uri with 201 and echoed it
-    // back, warning only to the server log — which an external tester
-    // reasonably reads as "accepted", and which RFC 7591 §3.2.2 says should be
-    // an `invalid_redirect_uri` response instead. Reflecting a URI we would
-    // later refuse is what made this endpoint look exploitable.
+    // This endpoint answers consistently with that policy: a redirect_uri that
+    // would later be refused gets an `invalid_redirect_uri` response here
+    // (RFC 7591 §3.2.2).
     //
     // Note the response cannot simply omit the offending URI: the MCP SDK's
     // client metadata schema requires `redirect_uris`
@@ -1031,7 +1014,7 @@ const bearerAuthMiddleware: RequestHandler = (async (req: Request, res: Response
 
     // Build WWW-Authenticate with a resource_metadata pointer the client can
     // trust. resolveBaseUrl() refuses to echo an untrusted X-Forwarded-Host, so
-    // this cannot be pointed at an attacker-controlled discovery document.
+    // this always points at our own discovery document.
     const resourceMetadataUrl = `${resolveBaseUrl(req)}/.well-known/oauth-protected-resource`;
 
     let wwwAuth = `Bearer error="${errCode}", error_description="${errMsg}", scope="api"`;
@@ -1160,10 +1143,7 @@ const setupSSERoutes = (app: Application, sessionManager: SessionManager): void 
     }
   };
 
-  // /sse/messages was previously unauthenticated: possession of the session ID
-  // — which the SSE transport carries in a query string, and which therefore
-  // lands in proxy and CDN access logs — was sufficient to drive the session.
-  // It now requires a Bearer token that owns the named session.
+  // /sse/messages requires a Bearer token that owns the named session.
   app.get("/sse", mcpRateLimiter, bearerAuthMiddleware, requireSessionOwnership(sessionManager), sseHandler);
   app.post(
     "/sse/messages",
@@ -1503,9 +1483,7 @@ const setupHTTPRoutes = (app: Application, sessionManager: SessionManager): void
   // Mount on both /mcp and / so clients can connect to either path.
   // Root path mounting ensures OAuth discovery works when the server URL has no path.
   // Bearer auth is required on EVERY session-bearing request, and the session
-  // must belong to the presented credential. Previously only the initialize
-  // request was authenticated and possession of the session ID alone authorized
-  // everything after it, including credit-spending tools.
+  // must belong to the presented credential.
   //
   // The sessionless info handlers stay in front of the auth chain so health
   // checks and scanners hitting GET / or GET /mcp without a session still get

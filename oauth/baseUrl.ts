@@ -3,26 +3,12 @@
  *
  * ── Why this exists ──────────────────────────────────────────────────────
  *
- * OAuth discovery metadata tells a client where to send its credentials. The
+ * OAuth discovery metadata tells a client where to send its credentials, so the
  * issuer, token endpoint, registration endpoint and the `resource_metadata`
- * pointer in `WWW-Authenticate` were all built by string-concatenating
- * `X-Forwarded-Host` / `X-Forwarded-Proto` straight off the request:
- *
- *   curl -H 'X-Forwarded-Host: evil.example' \
- *        -H 'X-Forwarded-Proto: https' /.well-known/oauth-authorization-server
- *   → { "issuer": "https://evil.example",
- *       "token_endpoint": "https://evil.example/oauth/token", ... }
- *
- * A client that follows that metadata performs its OAuth flow against the
- * attacker's host and hands over the authorization code. Reading the raw header
- * also bypasses Express's own `trust proxy` handling, so the app's proxy
- * configuration had no say in it.
- *
- * The responses were additionally served with an ETag but no `Cache-Control`
- * and no `Vary`, so a shared cache in front of the app could retain a poisoned
- * copy and serve it to other clients — which is what escalates this from a
- * self-inflicted response into a cross-user attack. Callers therefore send
- * these responses with `Cache-Control: no-store`.
+ * pointer in `WWW-Authenticate` must come from configuration and never from an
+ * unchecked `X-Forwarded-Host` / `X-Forwarded-Proto` header. Callers send these
+ * responses with `Cache-Control: no-store`, so a shared cache cannot serve one
+ * host's copy to another.
  *
  * ── The policy ───────────────────────────────────────────────────────────
  *
@@ -44,8 +30,7 @@
  *      and logs the rejected host once.
  *   5. Anything else, with PUBLIC_BASE_URL unset, falls back to the
  *      request-derived host, because an unconfigured deployment has no other
- *      ground truth. This preserves the previous behaviour rather than
- *      breaking a running server, and warns once so the gap is visible.
+ *      ground truth. It warns once so the gap is visible.
  *      **Set PUBLIC_BASE_URL in production.**
  *
  * Host values are shape-validated in every branch, so header *injection* — CRLF,
@@ -197,12 +182,8 @@ let warnedUnconfigured = false;
 
 // Rejected-host warnings are throttled by TIME, not memoised by host.
 //
-// This previously kept a Set of every rejected host in order to log each one
-// once. The key is client-supplied (X-Forwarded-Host / Host) and
-// resolveBaseUrl() runs on every /.well-known/* request — routes which carry no
-// rate limiter — so an unauthenticated caller could grow that Set without bound
-// and amplify the log at the same time. A single timestamp gives the same
-// "don't spam the log" benefit with no attacker-controlled state.
+// The host is client-supplied, so nothing is stored per host: a single timestamp
+// keeps the log quiet with no unbounded state.
 const REJECTED_HOST_WARN_INTERVAL_MS = 60 * 1000;
 let lastRejectedHostWarnAt = 0;
 

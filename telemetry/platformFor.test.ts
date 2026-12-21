@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { platformFor } from "./recorder";
 import { deriveRequestSource } from "../requestSource";
 
-// Real client names / User-Agents seen in mcp-analytics sessions (Dec 6, 2026).
+// Client names and User-Agents as the apps send them.
 describe("platformFor — newer AI apps", () => {
   test("Meta AI initializes as Muse", () => {
     expect(platformFor("Muse", "muse")).toBe("Meta AI");
@@ -34,6 +34,6 @@ describe("platformFor — newer AI apps", () => {
     expect(platformFor("Cursor", undefined)).toBe("Cursor");
     expect(platformFor("local-falcon-api", undefined)).toBe("Local Falcon API");
     expect(platformFor("museum-bot", "museum-bot")).toBe("Other");
-    expect(platformFor("talya-review-stats", "talya-review-stats")).toBe("Other");
+    expect(platformFor("some-review-tool", "some-review-tool")).toBe("Other");
   });
 });
