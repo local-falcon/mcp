@@ -374,6 +374,8 @@ export type LocalFalconApiError = Error & {
   serverMessage?: string;
   codeDesc?: string;
   gbpLinkStatus?: string;
+  /** Set by unreadableReplyError: the body was not JSON. */
+  unreadable?: true;
 };
 
 // LF.api's rewrite of "The connected Google account requires reauthorization."
@@ -582,7 +584,7 @@ async function withRetry(fn: () => Promise<any>, maxRetries = MAX_RETRIES, initi
       }
 
       const delayMs = initialDelayMs * Math.pow(2, retries - 1);
-      console.log(`Retrying after ${delayMs}ms (attempt ${retries}/${maxRetries}): ${error}`);
+      console.error(`Retrying after ${delayMs}ms (attempt ${retries}/${maxRetries}): ${error}`);
       await new Promise(resolve => setTimeout(resolve, delayMs));
     }
   }
@@ -596,13 +598,15 @@ async function withRetry(fn: () => Promise<any>, maxRetries = MAX_RETRIES, initi
  *   - below 400: the status was fine, so no HTTP error is claimed.
  * The wording deliberately avoids what isRetryableError matches, so a reply that
  * was not retried before is not retried now.
+ * `unreadable` marks it for isTransientError (oauth/provider.ts), which treats one
+ * below 400 as an outage rather than a refused key.
  */
 export function unreadableReplyError(status: number): LocalFalconApiError {
   const message =
     status >= 500 ? `Local Falcon had a temporary problem (HTTP ${status}). Try again shortly.`
     : status >= 400 ? `Local Falcon returned a reply that could not be read (HTTP ${status}).`
     : 'Local Falcon returned a reply that could not be read. Try again shortly.';
-  return Object.assign(new Error(message), { status });
+  return Object.assign(new Error(message), { status, unreadable: true as const });
 }
 
 /**
@@ -1437,9 +1441,9 @@ export async function fetchLocalFalconFullGridSearch(
     const responseData = await safeParseJson(res);
 
 
-    console.info(`Is eager is: ${isEager}`)
-    console.info(`Platform is: ${platform}`)
-    if (isEager && debugPayloadLogging()) console.info(`Raw eager response is ${JSON.stringify(responseData, null, 2)}`)
+    console.error(`Is eager is: ${isEager}`)
+    console.error(`Platform is: ${platform}`)
+    if (isEager && debugPayloadLogging()) console.error(`Raw eager response is ${JSON.stringify(responseData, null, 2)}`)
     
     const data = responseData.data;
     const { data_points, rankings, ...rest } = data;
@@ -1450,7 +1454,7 @@ export async function fetchLocalFalconFullGridSearch(
       message: responseData.message,
       url: `https://www.localfalcon.com/reports/view/${rest.report_key}`
     }
-    if (debugPayloadLogging()) console.info(`response is: ${JSON.stringify(result, null, 2)}`)
+    if (debugPayloadLogging()) console.error(`response is: ${JSON.stringify(result, null, 2)}`)
 
     return {
       success: true,

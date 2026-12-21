@@ -195,7 +195,7 @@ all instances; unset means a per-process random key (old behaviour) and a startu
 |---|---|
 | Forged, wrong secret, expired, or issued before the key's revocation | `400 invalid_grant` |
 | API key rejected by the liveness check | `400 invalid_grant` |
-| Liveness check fails transiently (timeout, 5xx, 429) | `503 temporarily_unavailable` + `Retry-After` — never `invalid_grant` |
+| Liveness check fails transiently (timeout, 5xx, 429, or a reply that is not JSON with a status below 400) | `503 temporarily_unavailable` + `Retry-After` — never `invalid_grant` |
 | Token already redeemed, within 2 min | Accepted (client lost the previous response) |
 | Token already redeemed, after 2 min | `400 invalid_grant` (replay of a rotated-out token) |
 
@@ -1100,7 +1100,9 @@ one-line validation messages, not guidance.
 Other named cases:
 - **A reply that is not JSON** (`unreadableReplyError`): 500 and above says "Local Falcon had a
   temporary problem (HTTP n)"; 400 to 499 says the reply "could not be read (HTTP n)"; below 400
-  no HTTP error is claimed.
+  no HTTP error is claimed. The error carries `unreadable: true`, and `isTransientError`
+  (`oauth/provider.ts`) treats one below 400 as an outage, so sign-in checks answer 503 instead of
+  signing the user out. An unreadable 4xx is still a refusal.
 - **`getLocalFalconGuardReport` 404**: says the location is not monitored by Falcon Guard and
   names the tools that help, instead of the report-key text.
 - **`saveLocalFalconBusinessLocationToAccount`**: failures surface as errors with their own

@@ -53,6 +53,14 @@ export function isTransientError(error: unknown): boolean {
   const status = (error as { status?: unknown }).status;
   if (typeof status === "number" && (status >= 500 || status === 429)) return true;
 
+  // A body that is not JSON with no HTTP error is the API failing, not a refused
+  // key; read as a refused key, it signs people out. An unreadable 4xx stays a
+  // refusal.
+  if ((error as { unreadable?: unknown }).unreadable === true
+      && typeof status === "number" && status < 400) {
+    return true;
+  }
+
   const msg = error.message.toLowerCase();
 
   // Network-level failures
