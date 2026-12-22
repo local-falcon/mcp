@@ -8,7 +8,7 @@
  * server instruction or skill file changes.
  *
  * The link is an extra. A reply is complete without it, so nothing here may
- * fail or delay the reply it rides on: googleConnectBlock never throws, and
+ * fail or delay the reply it rides on: googleConnections never throws, and
  * any failure (the endpoint missing, an error, a timeout, a link that is not
  * Local Falcon's) means the reply goes out exactly as it would have.
  *
@@ -65,40 +65,62 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const isTextOrNumber = (value: unknown): value is string | number =>
   isText(value) || (typeof value === "number" && Number.isFinite(value));
 
+/** What the connect endpoint says about an account: the link, and the Google accounts already connected. */
+export type GoogleConnections = {
+  /** Set only when the link passes isConnectUrl. */
+  connectUrl?: string;
+  validForMinutes?: number;
+  accounts: Array<{ email: string; added?: string | number; locations?: string | number }>;
+};
+
 /** One connected Google account, reduced to the three fields the block shows. */
-function connectedAccount(entry: unknown): Record<string, unknown> | undefined {
+function connectedAccount(entry: unknown): GoogleConnections["accounts"][number] | undefined {
   if (!isPlainObject(entry) || !isText(entry.email)) return undefined;
-  const account: Record<string, unknown> = { email: entry.email };
+  const account: GoogleConnections["accounts"][number] = { email: entry.email };
   if (isTextOrNumber(entry.date_added)) account.added = entry.date_added;
   if (isTextOrNumber(entry.location_count)) account.locations = entry.location_count;
   return account;
 }
 
 /**
- * The connect_google_account block for this account, or undefined. Never
- * throws: a refusal, an error, a timeout, an endpoint that does not exist yet
- * or a link that fails isConnectUrl all mean no block.
+ * The connect link and the connected Google accounts, or undefined. Never
+ * throws: a refusal, an error, a timeout or an endpoint that does not exist yet
+ * all mean undefined.
  */
-export async function googleConnectBlock(apiKey: string): Promise<Record<string, unknown> | undefined> {
+export async function googleConnections(apiKey: string): Promise<GoogleConnections | undefined> {
   try {
     if (!apiKey) return undefined;
     const reply = await fetchLocalFalconGbpConnectLink(apiKey);
     if (!isPlainObject(reply) || reply.success === false || !isPlainObject(reply.data)) return undefined;
     const { connect_url, expires_in, accounts } = reply.data;
-    if (!isConnectUrl(connect_url)) return undefined;
-
-    const block: Record<string, unknown> = { connect_url };
+    const connections: GoogleConnections = {
+      accounts: Array.isArray(accounts)
+        ? accounts.slice(0, MAX_CONNECTED_ACCOUNTS).map(connectedAccount).filter((account) => account !== undefined)
+        : [],
+    };
+    if (isConnectUrl(connect_url)) connections.connectUrl = connect_url;
     if (typeof expires_in === "number" && Number.isFinite(expires_in) && expires_in >= 60) {
-      block.valid_for_minutes = Math.floor(expires_in / 60);
+      connections.validForMinutes = Math.floor(expires_in / 60);
     }
-    block.connected = Array.isArray(accounts)
-      ? accounts.slice(0, MAX_CONNECTED_ACCOUNTS).map(connectedAccount).filter((account) => account !== undefined)
-      : [];
-    block.how = HOW;
-    return block;
+    return connections;
   } catch {
     return undefined;
   }
+}
+
+/** The connect_google_account block from data already fetched, or undefined when there is no usable link. */
+export function googleConnectBlockFrom(connections: GoogleConnections | undefined): Record<string, unknown> | undefined {
+  if (!connections?.connectUrl) return undefined;
+  const block: Record<string, unknown> = { connect_url: connections.connectUrl };
+  if (connections.validForMinutes !== undefined) block.valid_for_minutes = connections.validForMinutes;
+  block.connected = connections.accounts;
+  block.how = HOW;
+  return block;
+}
+
+/** The connect_google_account block for this account, or undefined. Never throws. */
+export async function googleConnectBlock(apiKey: string): Promise<Record<string, unknown> | undefined> {
+  return googleConnectBlockFrom(await googleConnections(apiKey));
 }
 
 /**
