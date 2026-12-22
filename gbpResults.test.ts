@@ -9,6 +9,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 type Recorded = { url: string; fields: Record<string, string> };
 const requests: Recorded[] = [];
 let responseBody: unknown = { success: true };
+// Set, the request never gets an answer: the fetch rejects with this.
+let failure: Error | undefined;
 mock.module("node-fetch", () => ({
   default: async (url: unknown, init?: { body?: unknown }) => {
     const fields: Record<string, string> = {};
@@ -16,6 +18,7 @@ mock.module("node-fetch", () => ({
       for (const [key, value] of init.body.entries()) fields[key] = String(value);
     }
     requests.push({ url: String(url), fields });
+    if (failure) throw failure;
     const text = JSON.stringify(responseBody);
     return { ok: true, status: 200, json: async () => JSON.parse(text), text: async () => text };
   },
@@ -45,6 +48,7 @@ afterEach(async () => {
   }
   requests.length = 0;
   responseBody = { success: true };
+  failure = undefined;
 });
 
 function textOf(result: any): string {
@@ -154,7 +158,9 @@ describe("review replies say which ones posted", () => {
         arguments: { action: "reply", placeId: PLACE, reviewId: "review-1", reply: "Thank you!" },
       });
       expect(result.isError).toBeUndefined();
-      expect(JSON.parse(textOf(result))).toEqual(responseBody as any);
+      // The first success of a session also carries a note (aiVisibilityNudge.e2e.test.ts).
+      const { ai_visibility, ...reply } = JSON.parse(textOf(result));
+      expect(reply).toEqual(responseBody as any);
       expect(requests).toHaveLength(1);
     });
   }
@@ -240,5 +246,44 @@ describe("the reviews reply says when more pages exist", () => {
     const result: any = await client.callTool({ name: "listLocalFalconGbpReviews", arguments: { placeId: "ChIJ-other-place" } });
     expect(textOf(result)).toBe(JSON.stringify(responseBody, null, 2));
     expect(requests[0].fields.limit).toBeUndefined();
+  });
+});
+
+describe("a review reply that gets no answer", () => {
+  const UNKNOWN = "No answer came back from Google within 60 seconds, so it isn't known whether the reply or replies were posted. Check the reviews with listLocalFalconGbpReviews before sending again. Sending the same reply to the same review again replaces it; it doesn't add a second reply.";
+  const timedOut = () => Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+  const batch = { action: "reply", replies: ["review-1", "review-2"].map((id) => ({ place_id: PLACE, review_id: id, reply: "Thank you!" })) };
+  const replyCalls = () => requests.filter((r) => r.url.includes("/gbp/reply-review/"));
+
+  test("is an error that says the result is unknown, and is sent once", async () => {
+    failure = timedOut();
+    const result: any = await (await connect("normal")).callTool({ name: "manageLocalFalconGbpReviewReplies", arguments: batch });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(UNKNOWN);
+    expect(textOf(result)).not.toContain("Nothing was posted");
+    expect(replyCalls()).toHaveLength(1);
+  });
+
+  test("on the ChatGPT profile it still reads as an unconfirmed result", async () => {
+    failure = timedOut();
+    const result: any = await (await connect("chatgpt")).callTool({ name: "manageLocalFalconGbpReviewReplies", arguments: batch });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("The Local Falcon result could not be confirmed. The action may still be processing; check its status before trying again.");
+    expect(replyCalls()).toHaveLength(1);
+  });
+
+  test("it waits 60 seconds, and keeps the original error as the cause", async () => {
+    failure = timedOut();
+    const { replyToGbpReviews } = await import("./localfalcon");
+    const error: any = await replyToGbpReviews("test-only", { placeId: PLACE, reviewId: "review-1", reply: "Thank you!" }).catch((e) => e);
+    expect(error.message).toBe(UNKNOWN);
+    expect(error.cause.message).toBe("Request timed out after 60000ms");
+  });
+
+  test("any other failure keeps its own message", async () => {
+    failure = new Error("certificate has expired");
+    const result: any = await (await connect("normal")).callTool({ name: "manageLocalFalconGbpReviewReplies", arguments: batch });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("certificate has expired");
   });
 });

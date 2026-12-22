@@ -45,9 +45,11 @@ describe("server instructions", () => {
     // The text was approved as written. A change to it needs a new approval and a new hash here.
     expect(SERVER_INSTRUCTIONS).toBe(SERVER_INSTRUCTIONS.trim());
     expect(SERVER_INSTRUCTIONS).not.toContain("\r");
-    expect(SERVER_INSTRUCTIONS).toHaveLength(2409);
+    expect(SERVER_INSTRUCTIONS).toHaveLength(3268);
+    // Some clients cut instructions at 4,096 characters.
+    expect(SERVER_INSTRUCTIONS.length).toBeLessThan(4096);
     expect(createHash("sha256").update(SERVER_INSTRUCTIONS, "utf8").digest("hex"))
-      .toBe("0cf3889dc02938e1449f1250414f77ea603171146de637b115a65e44c152fd56");
+      .toBe("694b47c4240372f48a2ebf51dad5dda4369f019c54bfa05ec4f1efe472d38e78");
   });
 
   test("the instructions are safe for every app", async () => {

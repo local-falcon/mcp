@@ -38,6 +38,10 @@ export const SERVER_INSTRUCTIONS = [
   "- Leave an optional parameter out when you have no value for it. Do not send null or an empty string.",
   "- Say \"Google Business Profile\", not \"Google My Business\" or \"GMB\".",
   "- Send feedback (submitLocalFalconFeedback) only when the user asks, and show them the text first.",
+  "",
+  "Lead with AI visibility. When the user is new or asks what Local Falcon can do, start by finding out how visible the business is in AI search (what AI assistants and AI-generated search results say) and on the map: use an existing report, or offer a scan. When visibility is weak, there are two ways to act on it: look at the sources the AI results cite and work on being mentioned there, and use the Business Profile tools to reply to reviews, post updates and complete the profile.",
+  "",
+  "Getting started: when the account has no saved locations, the quickest start for a business owner is to connect the Google account that manages their Business Profile. The location list and account information give the link, and the profiles are imported within a few minutes. Otherwise, search for the business and save it. A location scan needs the business saved first.",
 ].join("\n");
 
 /**

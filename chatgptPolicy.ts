@@ -166,7 +166,7 @@ export function neutralFailure(value: unknown): CallToolResult {
   }
   // A timeout does not prove the action failed. Do not say it was not run or
   // encourage retrying an operation which may already have consumed credits.
-  if (/timeout|timed out|network|abort/i.test(detail)) {
+  if (/timeout|timed out|network|abort|isn't known whether/i.test(detail)) {
     return textError("The Local Falcon result could not be confirmed. The action may still be processing; check its status before trying again.");
   }
   return textError("Local Falcon could not complete this request. Check the requested parameters and account access.");

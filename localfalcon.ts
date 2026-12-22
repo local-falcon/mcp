@@ -363,9 +363,12 @@ export function isTimeoutError(error: unknown): boolean {
 //      text, which keeps the old wording. The other Business Profile codes
 //      (GBP_PERMISSION_DENIED, GBP_INVALID_REQUEST, GBP_REQUEST_FAILED, GBP_NOT_FOUND)
 //      carry Google's text or a one-line validation message and are not changed.
-//   3. 403 whose message is about credits: "Not enough credits." + the message,
-//      instead of "Access denied", which reads as a permission problem.
-//   4. 429 whose message names a per-day or per-hour limit: "Limit reached." + the
+//   3. 403 whose message is about credits: "Not enough credits." + the message
+//      + what to do next, instead of "Access denied", which reads as a permission
+//      problem.
+//   4. 403 for a business that is not saved in the account: says to save it first,
+//      instead of "Access denied", which reads as a problem with the API key.
+//   5. 429 whose message names a per-day or per-hour limit: "Limit reached." + the
 //      message, instead of "Wait a moment", which invites an immediate retry.
 // Everything else keeps its wording because isRetryableError and the heatmap's
 // isPermissionError match on that text.
@@ -428,7 +431,15 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
   // message has to mention credits as well.
   if (effectiveStatus === 403 && serverMessage &&
       /enough credits|insufficient/i.test(serverMessage) && /credit/i.test(serverMessage)) {
-    return withDetail(new Error(`Not enough credits. ${serverMessage}`));
+    return withDetail(new Error(
+      `Not enough credits. ${serverMessage} Don't retry: it will be refused the same way until the balance changes. viewLocalFalconAccountInformation shows the current balance.`
+    ));
+  }
+  if (effectiveStatus === 403 && serverMessage &&
+      /(hasn't|has not) been added to your saved locations/i.test(serverMessage)) {
+    return withDetail(new Error(
+      `This business isn't saved in this Local Falcon account, so it can't be scanned yet. Save it first with saveLocalFalconBusinessLocationToAccount. If you don't have its Place ID, find it with searchForLocalFalconBusinessLocation (searches usually use 2 credits; new accounts get a few free). Then run the scan again.${serverSuffix}`
+    ));
   }
   if (effectiveStatus === 429 && serverMessage && /per 24 hours|per hour/i.test(serverMessage)) {
     return withDetail(new Error(`Limit reached. ${serverMessage}`));
@@ -2770,7 +2781,7 @@ const CONNECT_LINK_TIMEOUT_MS = 5000;
  * The reply is extra data on answers that are complete without it (see
  * googleConnect.ts), so this is one attempt with a short timeout and no
  * withRetry: a slow or failing link must never hold up or fail the answer it
- * rides on. Every failure throws; googleConnectBlock turns a throw into "no
+ * rides on. Every failure throws; googleConnections turns a throw into "no
  * link".
  *
  * Not under /v2/gbp/ and not sent through gbpRequest: calls there count toward
@@ -3419,6 +3430,16 @@ export async function deleteGbpMedia(
 
 // ── Writes: review replies ──────────────────────────────────────────────────
 
+// Sending the same reply again replaces it, so this can say more than
+// GBP_RESULT_UNKNOWN does. chatgptPolicy.ts matches "isn't known whether".
+const REPLY_RESULT_UNKNOWN =
+  "No answer came back from Google within 60 seconds, so it isn't known whether the reply or replies were posted. Check the reviews with listLocalFalconGbpReviews before sending again. Sending the same reply to the same review again replaces it; it doesn't add a second reply.";
+
+/**
+ * Posts one reply, or a batch of up to 50. A batch can take longer than most
+ * calls, so it gets the long timeout. When that runs out some replies may
+ * already be live, so the error says the result is unknown.
+ */
 export async function replyToGbpReviews(
   apiKey: string,
   options: {
@@ -3428,12 +3449,17 @@ export async function replyToGbpReviews(
     replies?: GbpReviewReplyInput[];
   }
 ): Promise<any> {
-  return gbpRequest(apiKey, "reply-review", {
-    place_id: options.placeId,
-    review_id: options.reviewId,
-    reply: options.reply,
-    replies: options.replies,
-  });
+  try {
+    return await gbpRequest(apiKey, "reply-review", {
+      place_id: options.placeId,
+      review_id: options.reviewId,
+      reply: options.reply,
+      replies: options.replies,
+    }, LONG_OPERATION_TIMEOUT_MS);
+  } catch (cause) {
+    if (!isTimeoutError(cause)) throw cause;
+    throw Object.assign(new Error(REPLY_RESULT_UNKNOWN), { cause });
+  }
 }
 
 export async function deleteGbpReviewReply(

@@ -24,7 +24,9 @@ import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFa
   submitLocalFalconFeedback, listLocalFalconFeedback, getLocalFalconFeedback } from "./localfalcon.js";
 import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreenshots.js";
 import { starterSuggestionFor } from "./starterCampaign.js";
-import { GOOGLE_CONNECT_ARTICLE_IDS, googleConnectBlock, mentionsGoogleConnect, withGoogleConnect } from "./googleConnect.js";
+import { GOOGLE_CONNECT_ARTICLE_IDS, googleConnectBlock, googleConnectBlockFrom, googleConnections, mentionsGoogleConnect, withGoogleConnect } from "./googleConnect.js";
+import { setupForAccount, setupForEmptyList, withAccountSetup } from "./accountSetup.js";
+import { createNudgeOnce } from "./aiVisibilityNudge.js";
 import { registerStarterPrompts } from "./starterPrompts.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -283,6 +285,9 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
     () => server.server.transport?.sessionId,
   );
 
+  // Points to AI visibility once per session, after a review reply or a new post.
+  const withAiVisibilityNudge = createNudgeOnce();
+
   // Version the changed HTML to refresh host caches; retain the previous URI.
   const registerGeogridResource = (uiUri: string) => registerAppResource(server, "Geo-Grid Heatmap", uiUri, {}, async () => {
     const html = fs.readFileSync(resolveGeogridHtml(), "utf-8");
@@ -493,7 +498,10 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
       const resp = await fetchAllLocalFalconLocations(apiKey, handleNullOrUndefined(query), "", limit?.toString() ?? DEFAULT_LIMIT, handleNullOrUndefined(nextToken), gbpLinked ?? false);
-      return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
+      // An empty list says where the account stands and what to do next (accountSetup.ts).
+      // Only when nothing narrowed it: a filter or a later page can be empty on any account.
+      const setup = query || gbpLinked || nextToken ? undefined : await setupForEmptyList(apiKey, resp);
+      return { content: [{ type: "text", text: JSON.stringify(withAccountSetup(resp, setup), null, 2) }] };
     }
   );
 
@@ -1413,12 +1421,16 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       // The link that connects another Google account rides on the full and the
       // "user" replies (googleConnect.ts). It is asked for alongside the account
       // call, after it so the account call is first in the rate limiter's queue.
-      // googleConnectBlock never throws, so it cannot fail this call.
+      // googleConnections never throws, so it cannot fail this call. The same
+      // answer feeds the account_setup summary (accountSetup.ts).
       const accountCall = fetchLocalFalconAccountInfo(apiKey, handleNullOrUndefined(returnField) as any, handleNullOrUndefined(fieldmask));
       const connectCall = returnField === undefined || returnField === null || returnField === 'user'
-        ? googleConnectBlock(apiKey)
+        ? googleConnections(apiKey)
         : undefined;
       const resp = await accountCall;
+      const setupCall = connectCall && resp?.success !== false
+        ? setupForAccount(apiKey, connectCall)
+        : undefined;
       let result = profile === "chatgpt" && resp?.success !== false ? sanitizeAccountResponse(resp) : resp;
       // New accounts with no scans yet get a starter-campaign suggestion as
       // response data (starterCampaign.ts). Added after sanitizing; its ChatGPT
@@ -1430,12 +1442,17 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         fetchLocalFalconAccountInfo,
         (key, limit) => fetchLocalFalconReports(key, limit)
       );
-      if (gettingStarted && result && typeof result === "object" && !Array.isArray(result)) {
+      // With no saved locations, account_setup is the only next step offered: the
+      // other two blocks would contradict it.
+      const setup = await setupCall;
+      const setupOnly = setup?.saved_locations === 0;
+      if (gettingStarted && !setupOnly && result && typeof result === "object" && !Array.isArray(result)) {
         result = { ...result, getting_started: gettingStarted };
       }
-      // Added last, after sanitizing, as the first key. The same text on both profiles.
+      // Added last, after sanitizing, as the first keys. The same text on both profiles.
       if (connectCall && resp?.success !== false) {
-        result = withGoogleConnect(result, await connectCall);
+        if (!setupOnly) result = withGoogleConnect(result, googleConnectBlockFrom(await connectCall));
+        result = withAccountSetup(result, setup);
       }
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     },
@@ -1966,6 +1983,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           offer: offer ?? undefined,
           language: language ?? undefined,
         });
+        resp = withAiVisibilityNudge(resp);
       } else if (action === "update") {
         resp = await updateGbpPost(apiKey, placeId, postId as string, {
           summary: summary ?? undefined,
@@ -2058,7 +2076,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           replies: batch,
         });
         // HTTP 200 and success:true even when replies were refused: read the counts.
-        return replyOutcomeResult(resp);
+        const outcome = replyOutcomeResult(resp);
+        return outcome.isError ? outcome : replyOutcomeResult(withAiVisibilityNudge(resp));
       } else {
         if (!placeId || !reviewId) {
           return { content: [{ type: "text", text: "placeId and reviewId are both required for action 'delete'." }] };
