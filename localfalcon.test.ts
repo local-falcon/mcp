@@ -567,13 +567,24 @@ describe("parseApiError: credits, limits and Google's quota say what they are", 
   const HOURLY = "You have submitted the maximum of 20 feedback entries per hour. Please wait and try again.";
   const NO_CREDITS = "You do not have enough credits to perform this search. This search requires 2 credits.";
 
-  test("403 about credits: 'Not enough credits.' then the server message", () => {
+  test("403 about credits: 'Not enough credits.', the server message, then what to do", () => {
     for (const message of [NO_CREDITS, "Insufficient credits for this campaign."]) {
       const e = parseApiError(403, { code: 403, success: false, message });
-      expect(e.message).toBe(`Not enough credits. ${message}`);
+      expect(e.message).toBe(`Not enough credits. ${message} Don't retry: it will be refused the same way until the balance changes. viewLocalFalconAccountInformation shows the current balance.`);
       expect(e.status).toBe(403);
       expect(e.serverMessage).toBe(message);
     }
+  });
+
+  test("403 for a business that is not saved: says to save it first", () => {
+    for (const message of ["This location hasn't been added to your saved locations", "This location has not been added to your saved locations."]) {
+      const e = parseApiError(403, { code: 403, success: false, message });
+      expect(e.message).toBe(`This business isn't saved in this Local Falcon account, so it can't be scanned yet. Save it first with saveLocalFalconBusinessLocationToAccount. If you don't have its Place ID, find it with searchForLocalFalconBusinessLocation (searches usually use 2 credits; new accounts get a few free). Then run the scan again. (Server: ${message})`);
+      expect(e.status).toBe(403);
+      expect(e.serverMessage).toBe(message);
+    }
+    // Only a 403 says this about a scan.
+    expect(parseApiError(400, { code: 400, message: "This location hasn't been added to your saved locations" }).message).toStartWith("Invalid request (400).");
   });
 
   test("429 naming a per-day or per-hour limit: 'Limit reached.' then the server message", () => {
