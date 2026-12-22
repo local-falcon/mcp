@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { accountSetupBlock, SEARCH_CREDITS, setupState, type SetupFacts, type SetupState } from "./accountSetup";
+import { accountSetupBlock, setupState, type SetupFacts, type SetupState } from "./accountSetup";
 
 // The summary is built from facts alone: nothing here calls the Local Falcon API.
 const CONNECT_URL = "https://app.localfalcon.com/oauth-v2/connect?t=abc123.1765400000.0f0f0f";
+const SEARCH_COST = "(searches usually use 2 credits; new accounts get a few free)";
 const google = (...accounts: Array<{ email: string; locations?: string | number }>) => ({ connectUrl: CONNECT_URL, accounts });
 const NONE = google();
 const NO_PROFILES = google({ email: "owner@example.com", locations: 0 }, { email: "other@example.com" });
@@ -15,9 +16,9 @@ const FACTS: Record<SetupState, SetupFacts> = {
   no_google: { savedLocations: 3, google: NONE, context: "account" },
 };
 const STATES = Object.keys(FACTS) as SetupState[];
-/** Every sentence a state can produce, the low-credits line included. The link itself is not copy. */
+/** Every sentence a state can produce. The link itself is not copy. */
 const textOf = (state: SetupState) => {
-  const { connect_url, ...block } = accountSetupBlock({ ...FACTS[state], credits: 0 })!;
+  const { connect_url, ...block } = accountSetupBlock(FACTS[state])!;
   return JSON.stringify(block);
 };
 
@@ -57,8 +58,8 @@ describe("setupState", () => {
 
 describe("accountSetupBlock", () => {
   test("the keys are in reading order, and each account shows its email and location count", () => {
-    const block = accountSetupBlock({ ...FACTS.google_without_profiles, credits: 1 })!;
-    expect(Object.keys(block)).toEqual(["state", "saved_locations", "google_accounts", "credits", "connect_url", "next_step", "how"]);
+    const block = accountSetupBlock(FACTS.google_without_profiles)!;
+    expect(Object.keys(block)).toEqual(["state", "saved_locations", "google_accounts", "connect_url", "next_step", "how"]);
     expect(block.state).toBe("google_without_profiles");
     expect(block.saved_locations).toBe(0);
     expect(block.google_accounts).toEqual([{ email: "owner@example.com", locations: 0 }, { email: "other@example.com" }]);
@@ -67,8 +68,8 @@ describe("accountSetupBlock", () => {
 
   test("the approved text of every state", () => {
     const next = (state: SetupState) => accountSetupBlock(FACTS[state])!.next_step;
-    expect(next("nothing_connected")).toBe("This account has no saved locations yet. If the user manages the business's Google Business Profile, start with connect_url: they choose their Google account on Google's own screen, tick the box that gives Local Falcon access to their Business Profiles, and their profiles are imported within a few minutes. Connecting uses no credits. Otherwise find the business with searchForLocalFalconBusinessLocation (2 credits per search) and save it with saveLocalFalconBusinessLocationToAccount. Once a business is saved, offer an AI visibility check first: how it shows up in ChatGPT, Gemini and Google's AI results, and on the map. The Business Profile tools (reviews, posts, profile details) are how to improve what that check finds.");
-    expect(next("google_without_profiles")).toBe("A Google account is connected, but no Business Profiles came from it. If it was connected in the last few minutes, the import may still be running: list the saved locations again shortly. Otherwise, either the box giving Local Falcon access to Business Profiles was left unticked, or this Google account doesn't manage the business. Either way, give the user connect_url and ask them to choose the Google account that manages the business and tick that box. To scan a business without its Business Profile, find it with searchForLocalFalconBusinessLocation (2 credits per search) and save it.");
+    expect(next("nothing_connected")).toBe("This account has no saved locations yet. If the user manages the business's Google Business Profile, start with connect_url: they choose their Google account on Google's own screen, tick the box that gives Local Falcon access to their Business Profiles, and their profiles are imported within a few minutes. Connecting uses no credits. Otherwise find the business with searchForLocalFalconBusinessLocation (searches usually use 2 credits; new accounts get a few free) and save it with saveLocalFalconBusinessLocationToAccount. Once a business is saved, offer an AI visibility check first: how it shows up in ChatGPT, Gemini and Google's AI results, and on the map. The Business Profile tools (reviews, posts, profile details) are how to improve what that check finds.");
+    expect(next("google_without_profiles")).toBe("A Google account is connected, but no Business Profiles came from it. If it was connected in the last few minutes, the import may still be running: list the saved locations again shortly. Otherwise, either the box giving Local Falcon access to Business Profiles was left unticked, or this Google account doesn't manage the business. Either way, give the user connect_url and ask them to choose the Google account that manages the business and tick that box. To scan a business without its Business Profile, find it with searchForLocalFalconBusinessLocation (searches usually use 2 credits; new accounts get a few free) and save it.");
     expect(next("import_pending")).toBe("Business Profiles from the connected Google account are still being imported. List the saved locations again in a minute or two.");
     expect(next("no_google")).toBe("AI visibility and map scans work for the saved businesses. When they show weak visibility, the Business Profile tools (reviews, posts, profile details) are how to act on it. Those need the Google account that manages the profile: when the user wants them, give them connect_url.");
     for (const state of STATES) {
@@ -92,7 +93,8 @@ describe("accountSetupBlock", () => {
     test(`${state}: no purchase wording, no claim that Business Profile tools are free, no "not set up"`, () => {
       const text = textOf(state);
       expect(text).not.toMatch(/plan|pricing|upgrade|purchase|buy|recharge/i);
-      expect(text).not.toMatch(/business profile[^.]*(free|no credits)/i);
+      // Business searches can be free, and one sentence names both a search and a Business Profile.
+      expect(text.replaceAll(SEARCH_COST, "")).not.toMatch(/business profile[^.]*(free|no credits)/i);
       expect(text).not.toMatch(/no businesses|not set up/i);
     });
   }
@@ -103,15 +105,10 @@ describe("accountSetupBlock", () => {
     expect(accountSetupBlock(FACTS.no_google)!.connect_url).toBe(CONNECT_URL);
   });
 
-  test("the credits line appears only when a suggested search can't be paid for", () => {
-    for (const state of ["nothing_connected", "google_without_profiles"] as const) {
-      expect(accountSetupBlock({ ...FACTS[state], credits: 0 })!.credits)
-        .toBe("This account has 0 credits, so a business search (2 credits) can't run right now. Connecting a Google account uses no credits.");
-      expect(accountSetupBlock({ ...FACTS[state], credits: SEARCH_CREDITS })).not.toHaveProperty("credits");
+  test("the balance is never mentioned: a new account may have free searches", () => {
+    for (const state of STATES) {
       expect(accountSetupBlock(FACTS[state])).not.toHaveProperty("credits");
-    }
-    for (const state of ["import_pending", "no_google"] as const) {
-      expect(accountSetupBlock({ ...FACTS[state], credits: 0 })).not.toHaveProperty("credits");
+      expect(textOf(state)).not.toMatch(/can't run|2 credits per search/);
     }
   });
 });

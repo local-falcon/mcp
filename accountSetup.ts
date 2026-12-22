@@ -13,13 +13,9 @@
 
 import type { GoogleConnections } from "./googleConnect.js";
 
-/** Credits one business search uses. */
-export const SEARCH_CREDITS = 2;
-
 export type SetupFacts = {
   savedLocations?: number;
   google?: GoogleConnections;
-  credits?: number;
   /** Which reply the block is for: the location list, or account information. */
   context: "locations" | "account";
 };
@@ -31,17 +27,14 @@ const HOW =
 
 const NEXT_STEP: Record<SetupState, string> = {
   nothing_connected:
-    "This account has no saved locations yet. If the user manages the business's Google Business Profile, start with connect_url: they choose their Google account on Google's own screen, tick the box that gives Local Falcon access to their Business Profiles, and their profiles are imported within a few minutes. Connecting uses no credits. Otherwise find the business with searchForLocalFalconBusinessLocation (2 credits per search) and save it with saveLocalFalconBusinessLocationToAccount. Once a business is saved, offer an AI visibility check first: how it shows up in ChatGPT, Gemini and Google's AI results, and on the map. The Business Profile tools (reviews, posts, profile details) are how to improve what that check finds.",
+    "This account has no saved locations yet. If the user manages the business's Google Business Profile, start with connect_url: they choose their Google account on Google's own screen, tick the box that gives Local Falcon access to their Business Profiles, and their profiles are imported within a few minutes. Connecting uses no credits. Otherwise find the business with searchForLocalFalconBusinessLocation (searches usually use 2 credits; new accounts get a few free) and save it with saveLocalFalconBusinessLocationToAccount. Once a business is saved, offer an AI visibility check first: how it shows up in ChatGPT, Gemini and Google's AI results, and on the map. The Business Profile tools (reviews, posts, profile details) are how to improve what that check finds.",
   google_without_profiles:
-    "A Google account is connected, but no Business Profiles came from it. If it was connected in the last few minutes, the import may still be running: list the saved locations again shortly. Otherwise, either the box giving Local Falcon access to Business Profiles was left unticked, or this Google account doesn't manage the business. Either way, give the user connect_url and ask them to choose the Google account that manages the business and tick that box. To scan a business without its Business Profile, find it with searchForLocalFalconBusinessLocation (2 credits per search) and save it.",
+    "A Google account is connected, but no Business Profiles came from it. If it was connected in the last few minutes, the import may still be running: list the saved locations again shortly. Otherwise, either the box giving Local Falcon access to Business Profiles was left unticked, or this Google account doesn't manage the business. Either way, give the user connect_url and ask them to choose the Google account that manages the business and tick that box. To scan a business without its Business Profile, find it with searchForLocalFalconBusinessLocation (searches usually use 2 credits; new accounts get a few free) and save it.",
   import_pending:
     "Business Profiles from the connected Google account are still being imported. List the saved locations again in a minute or two.",
   no_google:
     "AI visibility and map scans work for the saved businesses. When they show weak visibility, the Business Profile tools (reviews, posts, profile details) are how to act on it. Those need the Google account that manages the profile: when the user wants them, give them connect_url.",
 };
-
-/** States whose next step suggests a business search. */
-const SUGGESTS_SEARCH = new Set<SetupState>(["nothing_connected", "google_without_profiles"]);
 
 /** The account's state, or undefined when it is set up or a fact is missing. */
 export function setupState({ savedLocations, google, context }: SetupFacts): SetupState | undefined {
@@ -55,16 +48,13 @@ export function setupState({ savedLocations, google, context }: SetupFacts): Set
 export function accountSetupBlock(facts: SetupFacts): Record<string, unknown> | undefined {
   const state = setupState(facts);
   if (!state) return undefined;
-  const { savedLocations, google, credits } = facts;
+  const { savedLocations, google } = facts;
 
   const block: Record<string, unknown> = {
     state,
     saved_locations: savedLocations,
     google_accounts: google!.accounts.map(({ email, locations }) => (locations === undefined ? { email } : { email, locations })),
   };
-  if (credits !== undefined && credits < SEARCH_CREDITS && SUGGESTS_SEARCH.has(state)) {
-    block.credits = `This account has ${credits} credits, so a business search (${SEARCH_CREDITS} credits) can't run right now. Connecting a Google account uses no credits.`;
-  }
   if (google!.connectUrl && state !== "import_pending") block.connect_url = google!.connectUrl;
   block.next_step = NEXT_STEP[state];
   block.how = HOW;
