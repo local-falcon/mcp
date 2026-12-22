@@ -9,9 +9,14 @@
  *
  * An account with no saved locations can be a valid account, so the text says
  * "no saved locations" and never that the account is not set up.
+ *
+ * The block is an extra. Building it never throws and never holds a reply up for
+ * more than LOOKUP_LIMIT_MS; when a fact can't be found out in that time, the
+ * reply goes out without it.
  */
 
-import type { GoogleConnections } from "./googleConnect.js";
+import { googleConnections, type GoogleConnections } from "./googleConnect.js";
+import { fetchAllLocalFalconLocations } from "./localfalcon.js";
 
 export type SetupFacts = {
   savedLocations?: number;
@@ -59,4 +64,81 @@ export function accountSetupBlock(facts: SetupFacts): Record<string, unknown> | 
   block.next_step = NEXT_STEP[state];
   block.how = HOW;
   return block;
+}
+
+// ── Looking the facts up ────────────────────────────────────────────────────
+
+const LOOKUP_LIMIT_MS = 5000;
+
+/** The lookup's result, or undefined when it fails or takes longer than LOOKUP_LIMIT_MS. */
+async function withinLimit<T>(lookup: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lookup,
+      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), LOOKUP_LIMIT_MS); }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Accounts with a saved location and a connected Google account, so that
+// account information does not ask for the location count every time. Capped;
+// entries expire after an hour.
+const setUp = new Map<string, number>();
+const SET_UP_TTL_MS = 60 * 60 * 1000;
+const SET_UP_MAX = 5000;
+
+function markSetUp(apiKey: string, nowMs: number): void {
+  if (setUp.size >= SET_UP_MAX) setUp.clear();
+  setUp.set(apiKey, nowMs + SET_UP_TTL_MS);
+}
+
+/** Exposed for tests. */
+export function resetSetupCache(): void {
+  setUp.clear();
+}
+
+/** How many locations a location-list reply says the account has, or undefined when it does not say. */
+function savedLocationsIn(listResponse: any): number | undefined {
+  if (listResponse?.success !== true) return undefined;
+  const { total, locations } = listResponse.data ?? {};
+  if (typeof total === "number") return total;
+  return Array.isArray(locations) && locations.length === 0 ? 0 : undefined;
+}
+
+/**
+ * The block for a location list. Call it only for an unfiltered first page: a
+ * filter that finds nothing says nothing about the account. Never throws.
+ */
+export async function setupForEmptyList(apiKey: string, listResponse: any): Promise<Record<string, unknown> | undefined> {
+  if (!apiKey || savedLocationsIn(listResponse) !== 0) return undefined;
+  return blockFor({ savedLocations: 0, google: await withinLimit(googleConnections(apiKey)), context: "locations" });
+}
+
+/** The block for account information, from Google connections already fetched. Never throws. */
+export async function setupForAccount(
+  apiKey: string,
+  google: GoogleConnections | undefined,
+  nowMs: number = Date.now()
+): Promise<Record<string, unknown> | undefined> {
+  if (!apiKey || !google) return undefined;
+  if ((setUp.get(apiKey) ?? 0) > nowMs) return undefined;
+  const savedLocations = savedLocationsIn(await withinLimit(fetchAllLocalFalconLocations(apiKey, "", "", "1")));
+  if (savedLocations !== undefined && savedLocations > 0 && google.accounts.length > 0) markSetUp(apiKey, nowMs);
+  return blockFor({ savedLocations, google, context: "account" });
+}
+
+/** A reply without a usable link counts as a failed lookup: the text tells the user to open the link. */
+function blockFor(facts: SetupFacts): Record<string, unknown> | undefined {
+  return facts.google?.connectUrl ? accountSetupBlock(facts) : undefined;
+}
+
+/** Adds the block as the first key of a reply. Without a block, or for anything but a plain object, the reply is returned as it came. */
+export function withAccountSetup<T>(reply: T, block: Record<string, unknown> | undefined): T {
+  if (!block || !reply || typeof reply !== "object" || Array.isArray(reply)) return reply;
+  return { account_setup: block, ...reply };
 }

@@ -24,7 +24,8 @@ import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFa
   submitLocalFalconFeedback, listLocalFalconFeedback, getLocalFalconFeedback } from "./localfalcon.js";
 import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreenshots.js";
 import { starterSuggestionFor } from "./starterCampaign.js";
-import { GOOGLE_CONNECT_ARTICLE_IDS, googleConnectBlock, mentionsGoogleConnect, withGoogleConnect } from "./googleConnect.js";
+import { GOOGLE_CONNECT_ARTICLE_IDS, googleConnectBlock, googleConnectBlockFrom, googleConnections, mentionsGoogleConnect, withGoogleConnect } from "./googleConnect.js";
+import { setupForAccount, setupForEmptyList, withAccountSetup } from "./accountSetup.js";
 import { registerStarterPrompts } from "./starterPrompts.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -493,7 +494,10 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
       const resp = await fetchAllLocalFalconLocations(apiKey, handleNullOrUndefined(query), "", limit?.toString() ?? DEFAULT_LIMIT, handleNullOrUndefined(nextToken), gbpLinked ?? false);
-      return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
+      // An empty list says where the account stands and what to do next (accountSetup.ts).
+      // Only when nothing narrowed it: a filter or a later page can be empty on any account.
+      const setup = query || gbpLinked || nextToken ? undefined : await setupForEmptyList(apiKey, resp);
+      return { content: [{ type: "text", text: JSON.stringify(withAccountSetup(resp, setup), null, 2) }] };
     }
   );
 
@@ -1413,12 +1417,16 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       // The link that connects another Google account rides on the full and the
       // "user" replies (googleConnect.ts). It is asked for alongside the account
       // call, after it so the account call is first in the rate limiter's queue.
-      // googleConnectBlock never throws, so it cannot fail this call.
+      // googleConnections never throws, so it cannot fail this call. The same
+      // answer feeds the account_setup summary (accountSetup.ts).
       const accountCall = fetchLocalFalconAccountInfo(apiKey, handleNullOrUndefined(returnField) as any, handleNullOrUndefined(fieldmask));
       const connectCall = returnField === undefined || returnField === null || returnField === 'user'
-        ? googleConnectBlock(apiKey)
+        ? googleConnections(apiKey)
         : undefined;
       const resp = await accountCall;
+      const setupCall = connectCall && resp?.success !== false
+        ? connectCall.then((google) => setupForAccount(apiKey, google))
+        : undefined;
       let result = profile === "chatgpt" && resp?.success !== false ? sanitizeAccountResponse(resp) : resp;
       // New accounts with no scans yet get a starter-campaign suggestion as
       // response data (starterCampaign.ts). Added after sanitizing; its ChatGPT
@@ -1433,9 +1441,10 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
       if (gettingStarted && result && typeof result === "object" && !Array.isArray(result)) {
         result = { ...result, getting_started: gettingStarted };
       }
-      // Added last, after sanitizing, as the first key. The same text on both profiles.
+      // Added last, after sanitizing, as the first keys. The same text on both profiles.
       if (connectCall && resp?.success !== false) {
-        result = withGoogleConnect(result, await connectCall);
+        result = withGoogleConnect(result, googleConnectBlockFrom(await connectCall));
+        result = withAccountSetup(result, await setupCall);
       }
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     },
