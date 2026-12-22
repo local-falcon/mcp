@@ -3430,6 +3430,16 @@ export async function deleteGbpMedia(
 
 // ── Writes: review replies ──────────────────────────────────────────────────
 
+// Sending the same reply again replaces it, so this can say more than
+// GBP_RESULT_UNKNOWN does. chatgptPolicy.ts matches "isn't known whether".
+const REPLY_RESULT_UNKNOWN =
+  "No answer came back from Google within 60 seconds, so it isn't known whether the reply or replies were posted. Check the reviews with listLocalFalconGbpReviews before sending again. Sending the same reply to the same review again replaces it; it doesn't add a second reply.";
+
+/**
+ * Posts one reply, or a batch of up to 50. A batch is posted one review at a
+ * time upstream, so it gets the long timeout. When that runs out some replies
+ * may already be live, so the error says the result is unknown.
+ */
 export async function replyToGbpReviews(
   apiKey: string,
   options: {
@@ -3439,12 +3449,17 @@ export async function replyToGbpReviews(
     replies?: GbpReviewReplyInput[];
   }
 ): Promise<any> {
-  return gbpRequest(apiKey, "reply-review", {
-    place_id: options.placeId,
-    review_id: options.reviewId,
-    reply: options.reply,
-    replies: options.replies,
-  });
+  try {
+    return await gbpRequest(apiKey, "reply-review", {
+      place_id: options.placeId,
+      review_id: options.reviewId,
+      reply: options.reply,
+      replies: options.replies,
+    }, LONG_OPERATION_TIMEOUT_MS);
+  } catch (cause) {
+    if (!isTimeoutError(cause)) throw cause;
+    throw Object.assign(new Error(REPLY_RESULT_UNKNOWN), { cause });
+  }
 }
 
 export async function deleteGbpReviewReply(
