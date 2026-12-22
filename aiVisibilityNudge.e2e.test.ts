@@ -18,7 +18,7 @@ mock.module("node-fetch", () => ({
 const { getServer } = await import("./server");
 const { runWithRequestSource } = await import("./requestSource");
 const { replyOutcomeResult } = await import("./gbpResults");
-const { AI_VISIBILITY_NUDGE, createNudgeOnce } = await import("./aiVisibilityNudge");
+const { AI_VISIBILITY_NUDGE, resetNudges, withAiVisibilityNudge } = await import("./aiVisibilityNudge");
 
 const PLACE = "ChIJ-test-place";
 const POSTED = { code: 200, success: true, message: false, data: { count: 1, succeeded: 1, failed: 0, results: [{ place_id: PLACE, review_id: "review-1", success: true }] } };
@@ -27,10 +27,10 @@ const POST_OK = { code: 200, success: true, message: false, data: { post_id: "po
 
 const open: Array<{ client: Client; server: ReturnType<typeof getServer> }> = [];
 /** One session: a function that calls a tool on it. */
-async function session(profile: "claude" | "chatgpt" = "claude") {
+async function session(profile: "claude" | "chatgpt" = "claude", apiKey = "test-only") {
   // In-memory transports have no session ID; this is a fixture credential only.
   const server = runWithRequestSource({ value: profile, tier: 4 },
-    () => getServer(new Map([[undefined as any, { apiKey: "test-only" }]])));
+    () => getServer(new Map([[undefined as any, { apiKey }]])));
   const client = new Client({ name: "nudge-test", version: "1" });
   const [c, s] = InMemoryTransport.createLinkedPair();
   await server.connect(s);
@@ -52,6 +52,7 @@ afterEach(async () => {
   replyBody = POSTED;
   postBody = POST_OK;
   postStatus = 200;
+  resetNudges();
 });
 replyBody = POSTED;
 postBody = POST_OK;
@@ -64,7 +65,7 @@ describe("the AI visibility note", () => {
     });
   });
 
-  test("comes first on the first successful reply of a session, and never again in it", async () => {
+  test("comes first on the first successful reply, and not on the ones after it", async () => {
     const { reply, post } = await session();
     const first = bodyOf(await reply());
     expect(Object.keys(first)[0]).toBe("ai_visibility");
@@ -75,9 +76,19 @@ describe("the AI visibility note", () => {
     expect(bodyOf(await post())).toEqual(POST_OK);
   });
 
-  test("a new session shows it again", async () => {
+  test("a new session of the same account does not show it again; another account does", async () => {
+    // Some apps open a session for every tool call.
     expect(bodyOf(await (await session()).reply())).toHaveProperty("ai_visibility");
-    expect(bodyOf(await (await session()).reply())).toHaveProperty("ai_visibility");
+    expect(bodyOf(await (await session()).reply())).toEqual(POSTED);
+    expect(bodyOf(await (await session("chatgpt")).post())).toEqual(POST_OK);
+    expect(bodyOf(await (await session("claude", "another-account")).reply())).toHaveProperty("ai_visibility");
+  });
+
+  test("shows again after 24 hours", () => {
+    const now = 1_800_000_000_000, hour = 3_600_000;
+    expect(withAiVisibilityNudge("key", POSTED, now)).toHaveProperty("ai_visibility");
+    expect(withAiVisibilityNudge("key", POSTED, now + 23 * hour)).toBe(POSTED);
+    expect(withAiVisibilityNudge("key", POSTED, now + 25 * hour)).toHaveProperty("ai_visibility");
   });
 
   test("a partly failed batch is unchanged and does not use it up", async () => {
@@ -110,10 +121,9 @@ describe("the AI visibility note", () => {
   });
 
   test("anything but a successful reply is returned as it came", () => {
-    const nudge = createNudgeOnce();
     for (const value of [null, undefined, "text", [], {}, { success: false }, { success: "true" }]) {
-      expect(nudge(value as any)).toBe(value as any);
+      expect(withAiVisibilityNudge("key", value as any)).toBe(value as any);
     }
-    expect(nudge({ success: true })).toHaveProperty("ai_visibility");
+    expect(withAiVisibilityNudge("key", { success: true })).toHaveProperty("ai_visibility");
   });
 });
