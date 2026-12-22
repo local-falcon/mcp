@@ -3436,9 +3436,9 @@ const REPLY_RESULT_UNKNOWN =
   "No answer came back from Google within 60 seconds, so it isn't known whether the reply or replies were posted. Check the reviews with listLocalFalconGbpReviews before sending again. Sending the same reply to the same review again replaces it; it doesn't add a second reply.";
 
 /**
- * Posts one reply, or a batch of up to 50. A batch is posted one review at a
- * time upstream, so it gets the long timeout. When that runs out some replies
- * may already be live, so the error says the result is unknown.
+ * Posts one reply, or a batch of up to 50. A batch can take longer than most
+ * calls, so it gets the long timeout. When that runs out some replies may
+ * already be live, so the error says the result is unknown.
  */
 export async function replyToGbpReviews(
   apiKey: string,

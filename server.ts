@@ -26,6 +26,7 @@ import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreensho
 import { starterSuggestionFor } from "./starterCampaign.js";
 import { GOOGLE_CONNECT_ARTICLE_IDS, googleConnectBlock, googleConnectBlockFrom, googleConnections, mentionsGoogleConnect, withGoogleConnect } from "./googleConnect.js";
 import { setupForAccount, setupForEmptyList, withAccountSetup } from "./accountSetup.js";
+import { createNudgeOnce } from "./aiVisibilityNudge.js";
 import { registerStarterPrompts } from "./starterPrompts.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -283,6 +284,9 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
     createGbpConfirmationGate(server, { repeatConfirms: repeatConfirmsFor(requestSource) }),
     () => server.server.transport?.sessionId,
   );
+
+  // Points to AI visibility once per session, after a review reply or a new post.
+  const withAiVisibilityNudge = createNudgeOnce();
 
   // Version the changed HTML to refresh host caches; retain the previous URI.
   const registerGeogridResource = (uiUri: string) => registerAppResource(server, "Geo-Grid Heatmap", uiUri, {}, async () => {
@@ -1975,6 +1979,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           offer: offer ?? undefined,
           language: language ?? undefined,
         });
+        resp = withAiVisibilityNudge(resp);
       } else if (action === "update") {
         resp = await updateGbpPost(apiKey, placeId, postId as string, {
           summary: summary ?? undefined,
@@ -2067,7 +2072,8 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           replies: batch,
         });
         // HTTP 200 and success:true even when replies were refused: read the counts.
-        return replyOutcomeResult(resp);
+        const outcome = replyOutcomeResult(resp);
+        return outcome.isError ? outcome : replyOutcomeResult(withAiVisibilityNudge(resp));
       } else {
         if (!placeId || !reviewId) {
           return { content: [{ type: "text", text: "placeId and reviewId are both required for action 'delete'." }] };
