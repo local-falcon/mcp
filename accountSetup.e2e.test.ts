@@ -23,14 +23,17 @@ const NO_SCANS = ok({ total: 0, count: 0, reports: [] });
 let account: Reply = ACCOUNT;
 let googleDelayMs = 0;
 let locations: Reply = EMPTY_LIST;
+// Set, a list narrowed by a query, a filter or a page token gets this instead.
+let narrowed: Reply | undefined;
 let google: Reply = googleWith();
 const paths: string[] = [];
 
 mock.module("node-fetch", () => ({
-  default: async (url: unknown, init?: { signal?: any }) => {
+  default: async (url: unknown, init?: { signal?: any; body?: unknown }) => {
     const path = new URL(String(url)).pathname;
     paths.push(path);
-    const reply = path === "/v1/locations/" ? locations : path === "/v2/google-connect/" ? google : path.startsWith("/v1/reports") ? NO_SCANS : account;
+    const isNarrowed = init?.body instanceof FormData && ["query", "gbp_linked", "next_token"].some((field) => (init.body as FormData).has(field));
+    const reply = path === "/v1/locations/" ? (isNarrowed && narrowed ? narrowed : locations) : path === "/v2/google-connect/" ? google : path.startsWith("/v1/reports") ? NO_SCANS : account;
     if (path === "/v2/google-connect/" && googleDelayMs) await new Promise((resolve) => setTimeout(resolve, googleDelayMs));
     if (reply === "hang") {
       return new Promise((_, reject) => {
@@ -73,6 +76,7 @@ afterEach(async () => {
   }
   paths.length = 0;
   locations = EMPTY_LIST;
+  narrowed = undefined;
   google = googleWith();
   account = ACCOUNT;
   googleDelayMs = 0;
@@ -98,12 +102,53 @@ describe("listAllLocalFalconLocations", () => {
     expect(await call(LIST)).not.toHaveProperty("account_setup");
   });
 
-  for (const args of [{ query: "cafe" }, { gbpLinked: true }, { nextToken: "abc" }]) {
-    test(`a list narrowed by ${Object.keys(args)[0]} that finds nothing is not an empty account`, async () => {
+  for (const args of [{ query: "cafe" }, { gbpLinked: true }]) {
+    const by = Object.keys(args)[0];
+    test(`a list narrowed by ${by} that finds nothing, on an account with locations, is not an empty account`, async () => {
+      narrowed = EMPTY_LIST;
+      locations = listOf(3);
+      expect(await call(LIST, args)).toEqual((EMPTY_LIST as any).body);
+      // One check of the whole account, and no Google lookup.
+      expect(paths).toEqual(["/v1/locations/", "/v1/locations/"]);
+      // It is remembered, so the next miss costs nothing extra.
+      paths.length = 0;
       expect(await call(LIST, args)).toEqual((EMPTY_LIST as any).body);
       expect(paths).toEqual(["/v1/locations/"]);
     });
+
+    test(`a list narrowed by ${by} that finds nothing, on an account with no locations, gets the summary`, async () => {
+      google = googleWith({ email: "owner@example.com", location_count: 0 });
+      const { account_setup, ...rest } = await call(LIST, args);
+      expect(account_setup.state).toBe("google_without_profiles");
+      expect(rest).toEqual((EMPTY_LIST as any).body);
+    });
   }
+
+  test("a later page that is empty is left alone", async () => {
+    expect(await call(LIST, { nextToken: "abc" })).toEqual((EMPTY_LIST as any).body);
+    expect(await call(LIST, { query: "cafe", nextToken: "abc" })).toEqual((EMPTY_LIST as any).body);
+    expect(paths).toEqual(["/v1/locations/", "/v1/locations/"]);
+  });
+
+  test("a narrowed list with rows costs no extra call", async () => {
+    narrowed = listOf(1);
+    expect(await call(LIST, { query: "cafe" })).toEqual((narrowed as any).body);
+    expect(paths).toEqual(["/v1/locations/"]);
+  });
+
+  test("the check of the whole account fails: today's reply", async () => {
+    narrowed = EMPTY_LIST;
+    locations = { status: 403, body: { code: 403, success: false } };
+    expect(await call(LIST, { query: "cafe" })).toEqual((EMPTY_LIST as any).body);
+  });
+
+  test("the check of the whole account hangs: today's reply, after about 5 seconds", async () => {
+    narrowed = EMPTY_LIST;
+    locations = "hang";
+    const started = Date.now();
+    expect(await call(LIST, { query: "cafe" })).toEqual((EMPTY_LIST as any).body);
+    expect(Date.now() - started).toBeLessThan(6500);
+  }, 10000);
 
   test("a list with rows costs no extra call", async () => {
     locations = listOf(3);
