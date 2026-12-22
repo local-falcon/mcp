@@ -231,6 +231,41 @@ describe("business search says when matches were left out because they are alrea
   });
 });
 
+// The API says what a search used (data.credits_used) and, when it was one of the
+// account's free searches, how many are left (data.free_searches_left).
+describe("the search notes say what the search really used", () => {
+  const SAVED = "1 matching result(s) were left out because they are already saved in this account. Use listAllLocalFalconLocations to find them.";
+  const FALLBACK = "This account doesn't have On-Demand API access, so this used the standard business search, which";
+  const cases: Array<[string, Record<string, unknown>, string, string]> = [
+    ["a free search with some left", { credits_used: 0, free_searches_left: 3 },
+      "was one of this account's free searches and used no credits (3 left).", "Searching again uses another free search (3 left)."],
+    ["the last free search", { credits_used: 0, free_searches_left: 0 },
+      "was one of this account's free searches and used no credits (0 left).", "Searching again costs 2 credits: no free searches are left."],
+    ["a paid search", { credits_used: 2 },
+      "costs 2 Local Falcon credits.", "Searching again costs another 2 credits."],
+    ["a paid search at another price", { credits_used: 3 },
+      "costs 3 Local Falcon credits.", "Searching again costs another 3 credits."],
+    // Today's wording whenever the fields are missing or make no sense.
+    ["no credit fields", {}, "costs 2 Local Falcon credits.", "Searching again costs another 2 credits."],
+    ["no credits used, but no count of free searches", { credits_used: 0 }, "costs 2 Local Falcon credits.", "Searching again costs another 2 credits."],
+    ["a count of free searches alone", { free_searches_left: 3 }, "costs 2 Local Falcon credits.", "Searching again costs another 2 credits."],
+    ["fields that are not usable numbers", { credits_used: "0", free_searches_left: -1 }, "costs 2 Local Falcon credits.", "Searching again costs another 2 credits."],
+  ];
+  for (const [name, credits, cost, again] of cases) {
+    test(name, async () => {
+      places = ON_DEMAND_REFUSAL;
+      search = { status: 200, body: { code: 200, success: true, message: "", data: { count: 0, true_count: 1, results: [], ...credits } } };
+      const fallback = JSON.parse((await lookup({ query: "Joe's Coffee" })).text);
+      expect(fallback.note).toBe(`${FALLBACK} ${cost} ${SAVED} ${again}`);
+      expect(fallback.data).toEqual((search.body as any).data);
+
+      const client = await connect();
+      const direct: any = await client.callTool({ name: "searchForLocalFalconBusinessLocation", arguments: { term: "Joe's Coffee", platform: "google" } });
+      expect(JSON.parse(direct.content[0].text).note).toBe(`${SAVED} ${again}`);
+    });
+  }
+});
+
 // The search costs 2 credits each time it is submitted. A connection that drops
 // after the request has left can still have been charged, so the search is sent
 // once and the failure is reported, never sent again by the retry loop.
