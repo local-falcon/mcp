@@ -85,21 +85,35 @@ async function withinLimit<T>(lookup: Promise<T>): Promise<T | undefined> {
   }
 }
 
-// Accounts with a saved location and a connected Google account, so that
-// account information does not ask for the location count every time. Capped;
-// entries expire after an hour.
-const setUp = new Map<string, number>();
-const SET_UP_TTL_MS = 60 * 60 * 1000;
-const SET_UP_MAX = 5000;
+const REMEMBER_MS = 60 * 60 * 1000;
+const REMEMBER_MAX = 5000;
 
-function markSetUp(apiKey: string, nowMs: number): void {
-  if (setUp.size >= SET_UP_MAX) setUp.clear();
-  setUp.set(apiKey, nowMs + SET_UP_TTL_MS);
+/** Keys something is true of, for an hour. Capped; cleared when full. */
+class RememberedKeys {
+  private readonly until = new Map<string, number>();
+  has(apiKey: string, nowMs: number): boolean {
+    return (this.until.get(apiKey) ?? 0) > nowMs;
+  }
+  add(apiKey: string, nowMs: number): void {
+    if (this.until.size >= REMEMBER_MAX) this.until.clear();
+    this.until.set(apiKey, nowMs + REMEMBER_MS);
+  }
+  clear(): void {
+    this.until.clear();
+  }
 }
+
+// Accounts with a saved location and a connected Google account: account
+// information does not ask for their location count again.
+const setUp = new RememberedKeys();
+// Accounts with a saved location: a search of their list that finds nothing does
+// not check the whole account again.
+const hasLocations = new RememberedKeys();
 
 /** Exposed for tests. */
 export function resetSetupCache(): void {
   setUp.clear();
+  hasLocations.clear();
 }
 
 /** How many locations a location-list reply says the account has, or undefined when it does not say. */
@@ -110,13 +124,32 @@ function savedLocationsIn(listResponse: any): number | undefined {
   return Array.isArray(locations) && locations.length === 0 ? 0 : undefined;
 }
 
+/** How many locations the whole account has, whatever a list was narrowed by. */
+const countSavedLocations = async (apiKey: string): Promise<number | undefined> =>
+  savedLocationsIn(await fetchAllLocalFalconLocations(apiKey, "", "", "1"));
+
 /**
- * The block for a location list. Call it only for an unfiltered first page: a
- * filter that finds nothing says nothing about the account. Never throws.
+ * The block for the first page of a location list. A narrowed list (a search, or
+ * only the Google-connected locations) that finds nothing says nothing about the
+ * account, so the whole account is counted first. Never throws.
  */
-export async function setupForEmptyList(apiKey: string, listResponse: any): Promise<Record<string, unknown> | undefined> {
+export async function setupForEmptyList(
+  apiKey: string,
+  listResponse: any,
+  narrowed: boolean,
+  nowMs: number = Date.now()
+): Promise<Record<string, unknown> | undefined> {
   if (!apiKey || savedLocationsIn(listResponse) !== 0) return undefined;
-  return blockFor({ savedLocations: 0, google: await withinLimit(googleConnections(apiKey)), context: "locations" });
+  if (narrowed && hasLocations.has(apiKey, nowMs)) return undefined;
+  // One limit for both lookups.
+  return withinLimit((async () => {
+    if (narrowed) {
+      const savedLocations = await countSavedLocations(apiKey);
+      if (savedLocations) hasLocations.add(apiKey, nowMs);
+      if (savedLocations !== 0) return undefined;
+    }
+    return blockFor({ savedLocations: 0, google: await googleConnections(apiKey), context: "locations" });
+  })());
 }
 
 /**
@@ -129,13 +162,12 @@ export async function setupForAccount(
   googleLookup: Promise<GoogleConnections | undefined>,
   nowMs: number = Date.now()
 ): Promise<Record<string, unknown> | undefined> {
-  if (!apiKey || (setUp.get(apiKey) ?? 0) > nowMs) return undefined;
-  const [google, list] = await Promise.all([
+  if (!apiKey || setUp.has(apiKey, nowMs)) return undefined;
+  const [google, savedLocations] = await Promise.all([
     withinLimit(googleLookup),
-    withinLimit(fetchAllLocalFalconLocations(apiKey, "", "", "1")),
+    withinLimit(countSavedLocations(apiKey)),
   ]);
-  const savedLocations = savedLocationsIn(list);
-  if (google && savedLocations !== undefined && savedLocations > 0 && google.accounts.length > 0) markSetUp(apiKey, nowMs);
+  if (google && savedLocations !== undefined && savedLocations > 0 && google.accounts.length > 0) setUp.add(apiKey, nowMs);
   return blockFor({ savedLocations, google, context: "account" });
 }
 

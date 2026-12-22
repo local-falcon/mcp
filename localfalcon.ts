@@ -2488,7 +2488,7 @@ export async function runLocalFalconCampaign(
       );
     } catch (error) {
       // Timeout = campaign was submitted and scans are processing (expected, not an error)
-      if ((error as Error).name === 'AbortError' || (error as Error).message?.includes('timeout')) {
+      if (isTimeoutError(error)) {
         return {
           success: true,
           message: "Campaign run submitted successfully and scans are now processing. Campaign runs can take several minutes depending on the number of scans and queue load.",

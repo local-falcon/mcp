@@ -495,9 +495,9 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
         return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       }
       const resp = await fetchAllLocalFalconLocations(apiKey, handleNullOrUndefined(query), "", limit?.toString() ?? DEFAULT_LIMIT, handleNullOrUndefined(nextToken), gbpLinked ?? false);
-      // An empty list says where the account stands and what to do next (accountSetup.ts).
-      // Only when nothing narrowed it: a filter or a later page can be empty on any account.
-      const setup = query || gbpLinked || nextToken ? undefined : await setupForEmptyList(apiKey, resp);
+      // An empty first page on an account with no saved locations says where the
+      // account stands and what to do next (accountSetup.ts).
+      const setup = nextToken ? undefined : await setupForEmptyList(apiKey, resp, Boolean(query || gbpLinked));
       return { content: [{ type: "text", text: JSON.stringify(withAccountSetup(resp, setup), null, 2) }] };
     }
   );
