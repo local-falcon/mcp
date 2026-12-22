@@ -119,16 +119,23 @@ export async function setupForEmptyList(apiKey: string, listResponse: any): Prom
   return blockFor({ savedLocations: 0, google: await withinLimit(googleConnections(apiKey)), context: "locations" });
 }
 
-/** The block for account information, from Google connections already fetched. Never throws. */
+/**
+ * The block for account information, from the Google lookup the caller already
+ * started. The location count is looked up alongside it, so the two waits
+ * overlap. Never throws.
+ */
 export async function setupForAccount(
   apiKey: string,
-  google: GoogleConnections | undefined,
+  googleLookup: Promise<GoogleConnections | undefined>,
   nowMs: number = Date.now()
 ): Promise<Record<string, unknown> | undefined> {
-  if (!apiKey || !google) return undefined;
-  if ((setUp.get(apiKey) ?? 0) > nowMs) return undefined;
-  const savedLocations = savedLocationsIn(await withinLimit(fetchAllLocalFalconLocations(apiKey, "", "", "1")));
-  if (savedLocations !== undefined && savedLocations > 0 && google.accounts.length > 0) markSetUp(apiKey, nowMs);
+  if (!apiKey || (setUp.get(apiKey) ?? 0) > nowMs) return undefined;
+  const [google, list] = await Promise.all([
+    withinLimit(googleLookup),
+    withinLimit(fetchAllLocalFalconLocations(apiKey, "", "", "1")),
+  ]);
+  const savedLocations = savedLocationsIn(list);
+  if (google && savedLocations !== undefined && savedLocations > 0 && google.accounts.length > 0) markSetUp(apiKey, nowMs);
   return blockFor({ savedLocations, google, context: "account" });
 }
 

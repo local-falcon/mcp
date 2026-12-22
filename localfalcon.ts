@@ -2781,7 +2781,7 @@ const CONNECT_LINK_TIMEOUT_MS = 5000;
  * The reply is extra data on answers that are complete without it (see
  * googleConnect.ts), so this is one attempt with a short timeout and no
  * withRetry: a slow or failing link must never hold up or fail the answer it
- * rides on. Every failure throws; googleConnectBlock turns a throw into "no
+ * rides on. Every failure throws; googleConnections turns a throw into "no
  * link".
  *
  * Not under /v2/gbp/ and not sent through gbpRequest: calls there count toward

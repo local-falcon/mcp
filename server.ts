@@ -1429,7 +1429,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         : undefined;
       const resp = await accountCall;
       const setupCall = connectCall && resp?.success !== false
-        ? connectCall.then((google) => setupForAccount(apiKey, google))
+        ? setupForAccount(apiKey, connectCall)
         : undefined;
       let result = profile === "chatgpt" && resp?.success !== false ? sanitizeAccountResponse(resp) : resp;
       // New accounts with no scans yet get a starter-campaign suggestion as
@@ -1442,13 +1442,17 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         fetchLocalFalconAccountInfo,
         (key, limit) => fetchLocalFalconReports(key, limit)
       );
-      if (gettingStarted && result && typeof result === "object" && !Array.isArray(result)) {
+      // With no saved locations, account_setup is the only next step offered: the
+      // other two blocks would contradict it.
+      const setup = await setupCall;
+      const setupOnly = setup?.saved_locations === 0;
+      if (gettingStarted && !setupOnly && result && typeof result === "object" && !Array.isArray(result)) {
         result = { ...result, getting_started: gettingStarted };
       }
       // Added last, after sanitizing, as the first keys. The same text on both profiles.
       if (connectCall && resp?.success !== false) {
-        result = withGoogleConnect(result, googleConnectBlockFrom(await connectCall));
-        result = withAccountSetup(result, await setupCall);
+        if (!setupOnly) result = withGoogleConnect(result, googleConnectBlockFrom(await connectCall));
+        result = withAccountSetup(result, setup);
       }
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     },

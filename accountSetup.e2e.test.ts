@@ -15,6 +15,13 @@ const OWNER = { email: "owner@example.com", date_added: "2026-12-01", location_c
 // Registered long ago and with no plan or credits: no getting_started suggestion.
 const ACCOUNT = ok({ email: "owner@example.com", date_registered: 1600000000, package: [], credits: { total_usable_credits: 0 } });
 
+const NOW_S = Math.floor(Date.now() / 1000);
+// Registered minutes ago, with credits and no scans: gets the getting_started suggestion.
+const NEW_ACCOUNT = ok({ email: "new@example.com", date_registered: NOW_S - 600, package: [], credits: { credit_package_total: 0, total_usable_credits: 174 } });
+const NO_SCANS = ok({ total: 0, count: 0, reports: [] });
+
+let account: Reply = ACCOUNT;
+let googleDelayMs = 0;
 let locations: Reply = EMPTY_LIST;
 let google: Reply = googleWith();
 const paths: string[] = [];
@@ -23,7 +30,8 @@ mock.module("node-fetch", () => ({
   default: async (url: unknown, init?: { signal?: any }) => {
     const path = new URL(String(url)).pathname;
     paths.push(path);
-    const reply = path === "/v1/locations/" ? locations : path === "/v2/google-connect/" ? google : ACCOUNT;
+    const reply = path === "/v1/locations/" ? locations : path === "/v2/google-connect/" ? google : path.startsWith("/v1/reports") ? NO_SCANS : account;
+    if (path === "/v2/google-connect/" && googleDelayMs) await new Promise((resolve) => setTimeout(resolve, googleDelayMs));
     if (reply === "hang") {
       return new Promise((_, reject) => {
         init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
@@ -36,6 +44,7 @@ mock.module("node-fetch", () => ({
 const { getServer } = await import("./server");
 const { runWithRequestSource } = await import("./requestSource");
 const { resetSetupCache } = await import("./accountSetup");
+const { resetStarterCache } = await import("./starterCampaign");
 
 const open: Array<{ client: Client; server: ReturnType<typeof getServer> }> = [];
 async function connect(profile: "claude" | "chatgpt" = "claude") {
@@ -65,7 +74,10 @@ afterEach(async () => {
   paths.length = 0;
   locations = EMPTY_LIST;
   google = googleWith();
+  account = ACCOUNT;
+  googleDelayMs = 0;
   resetSetupCache();
+  resetStarterCache();
 });
 
 describe("listAllLocalFalconLocations", () => {
@@ -115,13 +127,38 @@ describe("listAllLocalFalconLocations", () => {
 });
 
 describe("viewLocalFalconAccountInformation", () => {
-  test("empty account: the summary first, then the connect block, from one Google lookup", async () => {
+  test("no saved locations: the summary is the only next step offered", async () => {
+    // connect_google_account says to wait until the user asks, and getting_started
+    // suggests a campaign: both would contradict "start with connect_url".
+    account = NEW_ACCOUNT;
     const body = await call(INFO);
-    expect(Object.keys(body).slice(0, 2)).toEqual(["account_setup", "connect_google_account"]);
+    expect(Object.keys(body)[0]).toBe("account_setup");
     expect(body.account_setup.state).toBe("nothing_connected");
-    expect(body.data.email).toBe("owner@example.com");
+    expect(body.account_setup.connect_url).toBe(CONNECT_URL);
+    expect(body).not.toHaveProperty("connect_google_account");
+    expect(body).not.toHaveProperty("getting_started");
+    expect(body.data.email).toBe("new@example.com");
     expect(paths.filter((p) => p === "/v2/google-connect/")).toHaveLength(1);
   });
+
+  test("saved locations and no Google account: the summary, then the blocks as before", async () => {
+    account = NEW_ACCOUNT;
+    locations = listOf(3);
+    const body = await call(INFO);
+    expect(Object.keys(body).slice(0, 2)).toEqual(["account_setup", "connect_google_account"]);
+    expect(body.account_setup.state).toBe("no_google");
+    expect(body.getting_started.credits).toContain("174 credits");
+  });
+
+  test("a slow Google lookup and a hanging location lookup share one 5 second wait", async () => {
+    googleDelayMs = 3000;
+    locations = "hang";
+    const started = Date.now();
+    const body = await call(INFO);
+    expect(body).not.toHaveProperty("account_setup");
+    expect(body.connect_google_account.connect_url).toBe(CONNECT_URL);
+    expect(Date.now() - started).toBeLessThan(6500);
+  }, 12000);
 
   test("set up: no summary, and no location lookup on the next call", async () => {
     locations = listOf(3);
@@ -179,7 +216,7 @@ describe("the set-up cache", () => {
     const now = 1_800_000_000_000;
     const lookups = async (key: string, at: number) => {
       paths.length = 0;
-      expect(await setupForAccount(key, connected, at)).toBeUndefined();
+      expect(await setupForAccount(key, Promise.resolve(connected), at)).toBeUndefined();
       return paths.length;
     };
     expect(await lookups("key-a", now)).toBe(1);
