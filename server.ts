@@ -11,7 +11,7 @@ import dotenv from "dotenv";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFalconGoogleBusinessLocations, fetchLocalFalconGrid, fetchLocalFalconKeywordAtCoordinate, fetchLocalFalconKeywordReport, fetchLocalFalconKeywordReports, fetchLocalFalconLocationReport, fetchLocalFalconLocationReports, fetchAllLocalFalconLocations, fetchLocalFalconLocationGroups, fetchLocalFalconRankingAtCoordinate, fetchLocalFalconReport, fetchLocalFalconReports, fetchLocalFalconTrendReport, fetchLocalFalconTrendReports, fetchLocalFalconCompetitorReports, fetchLocalFalconCompetitorReport, fetchLocalFalconCampaignReports, fetchLocalFalconCampaignReport, fetchLocalFalconGuardReports, fetchLocalFalconGuardReport, runLocalFalconScan, searchForLocalFalconBusinessLocation, withSavedMatchNote, isOnDemandRefusal, fetchLocalFalconAccountInfo, saveLocalFalconBusinessLocationToAccount, addLocationsToFalconGuard, pauseFalconGuardProtection, resumeFalconGuardProtection, removeFalconGuardProtection, createLocalFalconCampaign, updateLocalFalconCampaign, runLocalFalconCampaign, pauseLocalFalconCampaign, resumeLocalFalconCampaign, reactivateLocalFalconCampaign, fetchLocalFalconReviewsAnalysisReports, fetchLocalFalconReviewsAnalysisReport, searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle,
+import { fetchLocalFalconAutoScans, fetchLocalFalconFullGridSearch, fetchLocalFalconGoogleBusinessLocations, fetchLocalFalconGrid, fetchLocalFalconKeywordAtCoordinate, fetchLocalFalconKeywordReport, fetchLocalFalconKeywordReports, fetchLocalFalconLocationReport, fetchLocalFalconLocationReports, fetchAllLocalFalconLocations, fetchLocalFalconLocationGroups, fetchLocalFalconRankingAtCoordinate, fetchLocalFalconReport, fetchLocalFalconReports, fetchLocalFalconTrendReport, fetchLocalFalconTrendReports, fetchLocalFalconCompetitorReports, fetchLocalFalconCompetitorReport, fetchLocalFalconCampaignReports, fetchLocalFalconCampaignReport, fetchLocalFalconGuardReports, fetchLocalFalconGuardReport, runLocalFalconScan, searchForLocalFalconBusinessLocation, searchCostClause, withSavedMatchNote, isOnDemandRefusal, fetchLocalFalconAccountInfo, saveLocalFalconBusinessLocationToAccount, addLocationsToFalconGuard, pauseFalconGuardProtection, resumeFalconGuardProtection, removeFalconGuardProtection, createLocalFalconCampaign, updateLocalFalconCampaign, runLocalFalconCampaign, pauseLocalFalconCampaign, resumeLocalFalconCampaign, reactivateLocalFalconCampaign, fetchLocalFalconReviewsAnalysisReports, fetchLocalFalconReviewsAnalysisReport, searchLocalFalconKnowledgeBase, getLocalFalconKnowledgeBaseArticle,
   getGbpLocation, getGbpGoogleUpdated, getGbpVerification, getGbpAttributes, listGbpServices,
   getGbpMetrics, listGbpPosts, listGbpMedia, listGbpCustomerMedia, listGbpReviews, listGbpLinks,
   listGbpCategories, listGbpChains, listGbpAttributeMetadata, listGbpActionTypes,
@@ -26,7 +26,7 @@ import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreensho
 import { starterSuggestionFor } from "./starterCampaign.js";
 import { GOOGLE_CONNECT_ARTICLE_IDS, googleConnectBlock, googleConnectBlockFrom, googleConnections, mentionsGoogleConnect, withGoogleConnect } from "./googleConnect.js";
 import { setupForAccount, setupForEmptyList, withAccountSetup } from "./accountSetup.js";
-import { createNudgeOnce } from "./aiVisibilityNudge.js";
+import { withAiVisibilityNudge } from "./aiVisibilityNudge.js";
 import { registerStarterPrompts } from "./starterPrompts.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -284,9 +284,6 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
     createGbpConfirmationGate(server, { repeatConfirms: repeatConfirmsFor(requestSource) }),
     () => server.server.transport?.sessionId,
   );
-
-  // Points to AI visibility once per session, after a review reply or a new post.
-  const withAiVisibilityNudge = createNudgeOnce();
 
   // Version the changed HTML to refresh host caches; retain the previous URI.
   const registerGeogridResource = (uiUri: string) => registerAppResource(server, "Geo-Grid Heatmap", uiUri, {}, async () => {
@@ -554,13 +551,13 @@ Requires a report_key from listLocalFalconScanReports. Cannot create new reports
         const ignoredToken = nextToken ? " The nextToken was ignored: the standard search returns a single page of results." : "";
         resp = withSavedMatchNote({
           fallback: "standard_location_search",
-          note: `This account doesn't have On-Demand API access, so this used the standard business search, which costs 2 Local Falcon credits.${ignoredToken}`,
+          note: `This account doesn't have On-Demand API access, so this used the standard business search, which ${searchCostClause(search)}${ignoredToken}`,
           ...search,
         });
       }
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     },
-    // The On-Demand path is metered separately, but the fallback spends 2 existing credits.
+    // The On-Demand path is metered separately, but the fallback can spend existing credits.
     { spendsCredits: true },
   );
 
@@ -1983,7 +1980,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
           offer: offer ?? undefined,
           language: language ?? undefined,
         });
-        resp = withAiVisibilityNudge(resp);
+        resp = withAiVisibilityNudge(apiKey, resp);
       } else if (action === "update") {
         resp = await updateGbpPost(apiKey, placeId, postId as string, {
           summary: summary ?? undefined,
@@ -2077,7 +2074,7 @@ Available for all platform types. Get the report_key from getLocalFalconCompetit
         });
         // HTTP 200 and success:true even when replies were refused: read the counts.
         const outcome = replyOutcomeResult(resp);
-        return outcome.isError ? outcome : replyOutcomeResult(withAiVisibilityNudge(resp));
+        return outcome.isError ? outcome : replyOutcomeResult(withAiVisibilityNudge(apiKey, resp));
       } else {
         if (!placeId || !reviewId) {
           return { content: [{ type: "text", text: "placeId and reviewId are both required for action 'delete'." }] };

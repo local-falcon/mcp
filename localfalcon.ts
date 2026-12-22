@@ -1969,12 +1969,47 @@ export async function searchForLocalFalconBusinessLocation(
   }
 }
 
+// What a business search costs when the reply does not say.
+const SEARCH_CREDITS = 2;
+
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/**
+ * What a business search used, from its reply: `data.credits_used`, and
+ * `data.free_searches_left` when it was one of the account's free searches.
+ * `freeLeft` is set only for a search that used no credits. A reply without
+ * usable fields counts as a search at the usual price.
+ */
+function searchCost(resp: any): { credits: number; freeLeft?: number } {
+  const used = resp?.data?.credits_used;
+  const freeLeft = resp?.data?.free_searches_left;
+  if (used === 0 && isCount(freeLeft)) return { credits: 0, freeLeft };
+  return { credits: isCount(used) && used > 0 ? used : SEARCH_CREDITS };
+}
+
+/** Completes "the standard business search, which ...". */
+export function searchCostClause(resp: any): string {
+  const { credits, freeLeft } = searchCost(resp);
+  return freeLeft === undefined
+    ? `costs ${credits} Local Falcon credits.`
+    : `was one of this account's free searches and used no credits (${freeLeft} left).`;
+}
+
+/** What one more search would use. */
+function searchAgainText(resp: any): string {
+  const { credits, freeLeft } = searchCost(resp);
+  if (freeLeft === undefined) return `Searching again costs another ${credits} credits.`;
+  return freeLeft > 0
+    ? `Searching again uses another free search (${freeLeft} left).`
+    : `Searching again costs ${SEARCH_CREDITS} credits: no free searches are left.`;
+}
+
 /**
  * Says when a business search left matches out because they are already saved.
  *
  * The API's text search counts every match in `data.true_count`, but lists (and
  * counts in `data.count`) only those not yet saved in the account. A short or empty
- * list then reads as "not found" and invites another paid search. When both counts
+ * list then reads as "not found" and invites another search. When both counts
  * are numbers and true_count is the larger, this adds `already_saved_matches` and
  * appends a sentence to `note`, after any note already there. Any other reply (no
  * true_count, equal counts, true_count below count) is returned unchanged.
@@ -1987,7 +2022,7 @@ export function withSavedMatchNote<T extends Record<string, any>>(resp: T): T {
     return resp;
   }
   const saved = trueCount - count;
-  const note = `${saved} matching result(s) were left out because they are already saved in this account. Use listAllLocalFalconLocations to find them. Searching again costs another 2 credits.`;
+  const note = `${saved} matching result(s) were left out because they are already saved in this account. Use listAllLocalFalconLocations to find them. ${searchAgainText(resp)}`;
   const existing = typeof resp.note === 'string' && resp.note.trim() ? `${resp.note} ` : '';
   return { ...resp, already_saved_matches: saved, note: `${existing}${note}` };
 }

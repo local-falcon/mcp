@@ -158,7 +158,7 @@ describe("review replies say which ones posted", () => {
         arguments: { action: "reply", placeId: PLACE, reviewId: "review-1", reply: "Thank you!" },
       });
       expect(result.isError).toBeUndefined();
-      // The first success of a session also carries a note (aiVisibilityNudge.e2e.test.ts).
+      // An account's first success of the day also carries a note (aiVisibilityNudge.e2e.test.ts).
       const { ai_visibility, ...reply } = JSON.parse(textOf(result));
       expect(reply).toEqual(responseBody as any);
       expect(requests).toHaveLength(1);
