@@ -145,7 +145,7 @@ describe("progressLine", () => {
     ["CI is set", { env: { CI: "1" } }],
   ])("writes nothing and starts no timer when %s", (_name, over) => {
     const { io, written, pass, timers } = terminal(over);
-    const line = progressLine(io, "Scanning");
+    const line = progressLine(io, "Scanning", "win32");
     pass(5_000);
     expect(timers()).toBe(0);
     line.stop();
@@ -155,7 +155,7 @@ describe("progressLine", () => {
 
   test("redraws one line on stderr four times a second, and clears it at the end", () => {
     const { io, written, pass, timers } = terminal();
-    const line = progressLine(io, "Scanning");
+    const line = progressLine(io, "Scanning", "win32");
     expect(written.stderr).toBe("\r| Scanning… 0:00");
     pass(85_000);
     expect(written.stderr).toEndWith(" Scanning… 1:25");
@@ -170,9 +170,20 @@ describe("progressLine", () => {
     expect(written.stdout).toBe("");
   });
 
+  test.each<[string, NodeJS.Platform, Record<string, string>, string]>([
+    ["the older Windows console", "win32", {}, "|"],
+    ["Windows Terminal", "win32", { WT_SESSION: "1" }, "⠋"],
+    ["Linux", "linux", {}, "⠋"],
+    ["macOS", "darwin", {}, "⠋"],
+  ])("draws a mark that %s can show", (_name, platform, env, mark) => {
+    const { io, written } = terminal({ env });
+    progressLine(io, "Scanning", platform);
+    expect(written.stderr).toBe(`\r${mark} Scanning… 0:00`);
+  });
+
   test("is cleared before anything else is written to stderr", () => {
     const { io, written } = terminal();
-    const line = progressLine(io, "Scanning");
+    const line = progressLine(io, "Scanning", "win32");
     line.io.err("A warning.\n");
     line.stop();
     expect(written.stderr).toBe(`\r| Scanning… 0:00\r${" ".repeat(16)}\rA warning.\n`);
@@ -180,14 +191,14 @@ describe("progressLine", () => {
 
   test("shows hours, and stays within a narrow window", () => {
     const hours = terminal();
-    progressLine(hours.io, "Scanning");
+    progressLine(hours.io, "Scanning", "win32");
     hours.pass(3_725_000);
     expect(hours.written.stderr).toEndWith("Scanning… 1:02:05");
     const narrow = terminal({ columns: 10 });
-    progressLine(narrow.io, "Waiting for report 1a2b3c4d5e6f7a8");
+    progressLine(narrow.io, "Waiting for report 1a2b3c4d5e6f7a8", "win32");
     expect(narrow.written.stderr).toBe("\r| Waiting");
     const unknown = terminal({ columns: 0 });
-    progressLine(unknown.io, "Scanning");
+    progressLine(unknown.io, "Scanning", "win32");
     expect(unknown.written.stderr).toBe("\r| Scanning… 0:00");
   });
 });

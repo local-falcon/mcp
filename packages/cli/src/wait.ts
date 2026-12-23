@@ -86,10 +86,10 @@ function clock(ms: number): string {
  * which clears the line first. Unless stderr is a terminal outside CI, it is not `live` and
  * writes nothing. It runs on its own timer, so it does not change when anything is checked.
  */
-export function progressLine(io: Io, what: string): { live: boolean; io: Io; stop(): void } {
+export function progressLine(io: Io, what: string, platform: NodeJS.Platform = process.platform): { live: boolean; io: Io; stop(): void } {
   if (!io.stderrTty || io.env.CI?.trim()) return { live: false, io, stop: () => {} };
   // The older Windows console has no glyphs for the dots.
-  const frames = process.platform !== "win32" || io.env.WT_SESSION || io.env.TERM_PROGRAM ? "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" : "|/-\\";
+  const frames = platform !== "win32" || io.env.WT_SESSION || io.env.TERM_PROGRAM ? "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" : "|/-\\";
   const started = io.now();
   let frame = 0;
   let shown = 0;
