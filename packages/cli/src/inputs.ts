@@ -16,12 +16,12 @@ export type Field = {
 };
 
 /** For scripts, or decided here: a person sees the result, and is asked about its cost by the command. */
-const NOT_ASKED = new Set(["yes", "json", "format", "fields", "full", "out", "max-credits", "timeout", "file", "key", "wait", "map", "confirm"]);
+const NOT_ASKED = new Set(["yes", "json", "format", "fields", "full", "out", "max-credits", "timeout", "file", "key", "wait", "map", "dry-run"]);
 
 const SCAN = ["place-id", "keyword", "platform", "grid", "radius", "ai-analysis"];
 
-/** What is asked for, in order, where that is more than the arguments and required options. `only` offers nothing else. */
-const ASK: Record<string, { ask: string[]; only?: boolean }> = {
+/** What is asked for, in order, where that is more than the arguments and required options. `only` offers nothing else, and `oneOf` needs at least one of the rest. */
+const ASK: Record<string, { ask: string[]; only?: boolean; oneOf?: boolean }> = {
   "scan run": { ask: SCAN },
   "scan estimate": { ask: ["grid", "ai-analysis"], only: true },
   "campaigns create": { ask: ["name", "place-id", "keyword", "grid", "radius", "frequency", "start-date", "start-time", "ai-analysis"] },
@@ -30,6 +30,7 @@ const ASK: Record<string, { ask: string[]; only?: boolean }> = {
   "gbp reply": { ask: ["place-id", "review-id", "text"] },
   "gbp post create": { ask: ["place-id", "summary"] },
   "gbp post update": { ask: ["place-id", "post-id", "summary"] },
+  "gbp profile update": { ask: ["place-id"], oneOf: true },
   "gbp hours update": { ask: ["place-id", "file"] },
 };
 
@@ -91,8 +92,8 @@ const plainHelp = (help: string) =>
 /** A choice as it is shown. */
 export const choiceName = (field: string, choice: string) => (field === "grid" ? `${choice} x ${choice}` : (CHOICES[choice] ?? choice.replaceAll("-", " ")));
 
-/** What a command takes: `asked` one after another, and `more` only if the person wants to. */
-export function fieldsOf(command: Command): { asked: Field[]; more: Field[] } {
+/** What a command takes: `asked` one after another, and `more` only if the person wants to, or with `oneOf` until there is one. */
+export function fieldsOf(command: Command): { asked: Field[]; more: Field[]; oneOf: boolean } {
   const args = [...(command.args ?? "").matchAll(/<([^>]+)>(\.{3})?/g)];
   const names = [...new Set(args.map(([, name]) => name))];
   const options = Object.keys(command.options).filter((name) => !NOT_ASKED.has(name));
@@ -110,7 +111,7 @@ export function fieldsOf(command: Command): { asked: Field[]; more: Field[] } {
       many: (!option && args.some(([, n, dots]) => n === name && dots)) || SEVERAL.has(`${command.path.join(" ")} ${name}`),
     };
   };
-  return { asked: asked.map(field), more: own?.only ? [] : options.filter((name) => !asked.includes(name)).map(field) };
+  return { asked: asked.map(field), more: own?.only ? [] : options.filter((name) => !asked.includes(name)).map(field), oneOf: own?.oneOf === true };
 }
 
 const listed = (value: Answer["value"]) => (Array.isArray(value) ? value : [String(value)]);

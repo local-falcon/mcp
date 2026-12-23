@@ -285,6 +285,12 @@ export function applyRequestSource(url: string, options: { body?: unknown }): st
 }
 
 /**
+ * For requests that spend credits or add something. Following a 307 or 308 would send
+ * the same request a second time, so any redirect is a failure instead.
+ */
+const NO_REDIRECT = { redirect: 'error' } as const;
+
+/**
  * Enhanced fetch with timeout and cancellation support
  * @param {string} url - The URL to fetch
  * @param {Object} options - Fetch options
@@ -317,6 +323,9 @@ async function fetchWithTimeout(url: string, options = {}, timeoutMs = DEFAULT_T
     failApiCall(call, error, timeoutMs);
     if ((error as Error).name === 'AbortError') {
       throw new Error(`Request timed out after ${timeoutMs}ms`);
+    }
+    if ((error as { type?: unknown }).type === 'no-redirect') {
+      throw new Error('Local Falcon answered with a redirect, which was not followed so that nothing is sent twice. Check whether the request went through before sending it again.');
     }
     throw error;
   }
@@ -1136,6 +1145,7 @@ export async function fetchLocalFalconTrendReport(apiKey: string, reportKey: str
           arp: location.arp,
           atrp: location.atrp,
           solv: location.solv,
+          saiv: location.saiv,
         };
       });
     }
@@ -1149,7 +1159,9 @@ export async function fetchLocalFalconTrendReport(apiKey: string, reportKey: str
           date: scan.date,
           arp: scan.arp,
           atrp: scan.atrp,
+          // Map scans have solv and AI scans have saiv. The other one is left out of the JSON.
           solv: scan.solv,
+          saiv: scan.saiv,
           image: scan.image,
           heatmap: scan.heatmap
         };
@@ -1900,6 +1912,7 @@ export async function runLocalFalconScan(
       response = await fetchWithTimeout(
         `${API_BASE_V2}/run-scan/`,
         {
+          ...NO_REDIRECT,
           method: 'POST',
           body: form,
           headers: buildHeaders(apiKey, true),
@@ -1965,6 +1978,7 @@ export async function searchForLocalFalconBusinessLocation(
     const response = await fetchWithTimeout(
       `${API_BASE_V2}/locations/search`,
       {
+        ...NO_REDIRECT,
         method: 'POST',
         body: form,
         headers: buildHeaders(apiKey, true),
@@ -2367,6 +2381,7 @@ export async function createLocalFalconCampaign(
       return await fetchWithTimeout(
         `${API_BASE_V2}/campaigns/create`,
         {
+          ...NO_REDIRECT,
           method: 'POST',
           body: form,
           headers: buildHeaders(apiKey, true),
@@ -2498,6 +2513,7 @@ export async function runLocalFalconCampaign(
       response = await fetchWithTimeout(
         `${API_BASE_V2}/campaigns/run`,
         {
+          ...NO_REDIRECT,
           method: 'POST',
           body: form,
           headers: buildHeaders(apiKey, true),
@@ -2596,6 +2612,7 @@ export async function resumeLocalFalconCampaign(
       return await fetchWithTimeout(
         `${API_BASE_V2}/campaigns/resume`,
         {
+          ...NO_REDIRECT,
           method: 'POST',
           body: form,
           headers: buildHeaders(apiKey, true),
@@ -2636,6 +2653,7 @@ export async function reactivateLocalFalconCampaign(
       return await fetchWithTimeout(
         `${API_BASE_V2}/campaigns/reactivate`,
         {
+          ...NO_REDIRECT,
           method: 'POST',
           body: form,
           headers: buildHeaders(apiKey, true),
@@ -2907,7 +2925,7 @@ export async function submitLocalFalconFeedback(
 
   const res = await fetchWithTimeout(
     `${API_BASE_V2}/feedback/submit/`,
-    { method: "POST", body: form, headers: buildHeaders(apiKey, true) },
+    { ...NO_REDIRECT, method: "POST", body: form, headers: buildHeaders(apiKey, true) },
     LONG_OPERATION_TIMEOUT_MS
   );
 
@@ -3102,15 +3120,16 @@ async function gbpRequest(
       appendFormValue(form, key, value);
     }
 
+    const sendOnce = GBP_SEND_ONCE.has(endpoint);
     const send = () =>
       fetchWithTimeout(
         `${API_BASE_V2}/gbp/${endpoint}/`,
-        { method: "POST", body: form, headers: buildHeaders(apiKey, true) },
+        { ...(sendOnce && NO_REDIRECT), method: "POST", body: form, headers: buildHeaders(apiKey, true) },
         timeoutMs
       );
 
     let response;
-    if (GBP_SEND_ONCE.has(endpoint)) {
+    if (sendOnce) {
       try {
         response = await send();
       } catch (cause) {

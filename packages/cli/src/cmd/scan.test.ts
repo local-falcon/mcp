@@ -9,9 +9,11 @@ type Reply = { status?: number; body?: unknown; text?: () => Promise<string> };
 type Answer = (request: Request, index: number) => Reply | Promise<Reply>;
 const requests: Request[] = [];
 const hosts = new Set<string>();
+const keys: string[] = [];
 let answers: Record<string, Answer>;
 mock.module("node-fetch", () => ({
-  default: async (url: unknown, init?: { body?: unknown }) => {
+  default: async (url: unknown, init?: { body?: unknown; headers?: Record<string, string> }) => {
+    keys.push(String(init?.headers?.Authorization).replace(/^Bearer /, ""));
     const { hostname, pathname: path, searchParams: query } = new URL(String(url));
     hosts.add(hostname);
     const fields: Record<string, string> = {};
@@ -199,7 +201,7 @@ describe("approval", () => {
 
   test("a refusal names both options, and the cost is still shown", async () => {
     const r = await call(scan());
-    expect(r.stderr).toMatch(/--yes.*--max-credits/s);
+    expect(r.stderr).toMatch(/add --max-credits 81, or a higher number.*--yes/);
     expect(r.stderr).toContain("81 credits");
     expect(r.stderr).toContain("Nothing was sent");
     expect(sent(RUN)).toHaveLength(0);
@@ -230,16 +232,13 @@ describe("approval", () => {
     expect(sent(RUN)).toHaveLength(2);
   });
 
-  test("an unknown cost cannot be held to a limit", async () => {
+  test("the balance is that of the account the scan is sent for, even if someone else signs in meanwhile", async () => {
     const { approve } = await import("../credits.js");
     const { withInterrupt } = await import("../wait.js");
-    const ask = (opts: Record<string, string | boolean>) => {
-      const { io, written } = testIo({ env: { LOCAL_FALCON_API_KEY: "test-only-key" } });
-      return withInterrupt((interrupt) => approve({ args: [], opts, io }, {}, "This run", interrupt)).then(() => written.stderr);
-    };
-    await expect(ask({ "max-credits": "1000" })).rejects.toMatchObject({ exit: 4, message: expect.stringMatching(/Nothing was sent.*ask the user.*--yes in place of --max-credits/) });
-    await expect(ask({ "max-credits": "1000", yes: true })).rejects.toMatchObject({ exit: 4 });
-    expect(await ask({ yes: true })).toContain("not known");
+    const { io } = testIo({ env: { LOCAL_FALCON_API_KEY: "another-key" } });
+    keys.length = 0;
+    await withInterrupt((interrupt) => approve({ args: [], opts: { yes: true }, io }, "first-key", { credits: 1 }, "This run", interrupt));
+    expect(keys).toEqual(["first-key"]);
   });
 });
 
@@ -684,7 +683,7 @@ test("a reply that stops after its headers is an unknown outcome", async () => {
   const limits: number[] = [];
   const r = await call(scan("--yes"), { after: (ms, fn) => { limits.push(ms); return soon.after(ms, fn); } });
   expect(r).toMatchObject({ code: 5, stdout: "" });
-  expect(limits).toEqual([60_000]);
+  expect(limits).toContain(60_000);
   expect(sent(RUN)).toHaveLength(1);
 });
 

@@ -20,7 +20,7 @@ The Local Falcon MCP server: a TypeScript (strict, ES modules) Model Context Pro
 | `oauth/` | OAuth 2.1 with PKCE, redirect URI policy, refresh tokens |
 | `telemetry/` | Optional usage recorder (HTTP and SSE only) |
 | `ui/geogrid-heatmap/` | MCP Apps widget, built to one HTML file |
-| `packages/cli/` | The `localfalcon` command-line tool, published as `@local-falcon/cli`. It bundles `localfalcon.ts` |
+| `packages/cli/` | The `localfalcon` command-line tool, published as `localfalcon`, and with the same files as `@local-falcon/cli`. It bundles `localfalcon.ts` |
 | `plugins/local-falcon/` | Claude plugin, and the only copy of the skills |
 | `chatgpt/`, `scripts/` | ChatGPT package manifest; build and version scripts |
 

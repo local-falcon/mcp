@@ -602,7 +602,7 @@ test("every command has a summary, option help and an example, and the headings 
 
 test("every example is accepted", async () => {
   answer = () => ok({ reports: [], locations: [], groups: [], autoscans: [], articles: [], posts: [], media: [], services: [], attributes: [], links: [], days: [], metrics: [], title: "x" });
-  for (const command of commands.filter((c) => c.menu !== "Account" && c.menu !== "Scans" && !c.credits && !c.options.confirm && !["reviews", "wait"].includes(c.path[1]))) {
+  for (const command of commands.filter((c) => c.menu !== "Account" && c.menu !== "Scans" && !c.credits && !c.options["dry-run"] && !["reviews", "wait"].includes(c.path[1]))) {
     for (const example of command.examples) {
       const argv = example.match(/"[^"]*"|\S+/g)!.slice(1).map((word) => word.replaceAll('"', ""));
       // The map is for a terminal.
@@ -626,6 +626,18 @@ describe("trend fields", () => {
     expect(r.stderr).toContain(`cannot include ${named}.`);
     expect(r.stderr).toContain("localfalcon reports list --type trend");
     expect(requests).toHaveLength(0);
+  });
+
+  test("an AI trend report keeps the AI score of each scan, and a map one its own", async () => {
+    returns({ keyword: "pizza", scans: [{ report_key: "r1", saiv: "12.50" }, { report_key: "r2", solv: "40.00" }] });
+    expect(JSON.parse((await get("keyword,scans")).stdout).scans).toEqual([{ report_key: "r1", saiv: "12.50" }, { report_key: "r2", solv: "40.00" }]);
+  });
+
+  test("a field that is there but empty is a result", async () => {
+    returns({ insights: null });
+    expect((await call(["reports", "get", KEY, "--fields", "insights"])).code).toBe(0);
+    returns({ keyword: null });
+    expect(await get("keyword")).toMatchObject({ code: 0, stdout: expect.stringContaining('"keyword": null') });
   });
 
   test("every name a trend report keeps is accepted", async () => {

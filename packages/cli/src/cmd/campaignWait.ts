@@ -179,6 +179,21 @@ export async function waitAndPrint(ctx: Ctx, apiKey: string, key: string, o: Wai
   }
   const { reports, problem } = await readRunReports(io, apiKey, key, lastRun(campaign), o.interrupt);
   const result = { ...summaryOf(key, campaign), reports };
+  // A scan that failed, or is not finished, has no report, and the campaign does not say so. Its number of
+  // scans is the one it has now, and can count a map twice that is scanned once.
+  const expected = Number(campaign.scans);
+  const short = !problem && reports.length < expected;
+  if (short) {
+    return printAndFail(
+      ctx,
+      { ...result, scans: expected },
+      new CliError(
+        `The run is over, but only ${reports.length} of its ${expected} scans ${reports.length === 1 ? "has a report" : "have reports"}. ` +
+          `The rest may still be finishing or have failed, or the campaign has changed since or lists more scans than it runs. Do not run it again. To look again: ${waitHint(key)}`,
+        EXIT.partlyDone,
+      ),
+    );
+  }
   if (problem) {
     return printAndFail(
       ctx,

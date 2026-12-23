@@ -33,8 +33,8 @@ To help us triage quickly, please include:
 
 ## Supported Versions
 
-Security fixes target the **latest published versions of `@local-falcon/mcp`
-and `@local-falcon/cli` on npm**. Older versions are not maintained — please
+Security fixes target the **latest published versions of `@local-falcon/mcp`,
+`localfalcon` and `@local-falcon/cli` on npm**. Older versions are not maintained — please
 update before reporting an issue you've only reproduced on an older release.
 
 ## Out of Scope

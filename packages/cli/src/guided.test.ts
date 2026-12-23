@@ -804,7 +804,6 @@ describe("changing a Business Profile", () => {
     await approve();
     expect(sent("/v2/gbp/reply-review/").map((r) => r.fields)).toMatchObject([{ review_id: "rev2", reply: "Thank you again" }]);
     expect(t.shown()).toContain("localfalcon gbp reply rev2 --place-id");
-    expect(t.shown()).not.toContain("--confirm");
     await quit(done);
   });
 
@@ -827,6 +826,30 @@ describe("changing a Business Profile", () => {
     await pick("Go ahead");
     await approve();
     expect(sent("/v2/gbp/update-post/").map((r) => r.fields)).toMatchObject([{ post_id: "12", summary: "New post!" }]);
+    await quit(done);
+  });
+
+  test("a change to the profile asks what to change before anything can go ahead", async () => {
+    answers["/v2/gbp/update-location/"] = () => ok({ title: "Example Cafe" });
+    const done = open();
+    await pick("Reviews and profile");
+    await pick("Change the description, phone, website or other details");
+    await pick("Example Cafe");
+    await t.until("What do you want to change?");
+    expect(t.shown()).not.toContain("Go ahead");
+    // With nothing chosen it goes back a question.
+    await pick("Done");
+    await t.until("Example Cafe");
+    await pick("Example Cafe");
+    await t.until("What do you want to change?");
+    await pick("Website");
+    await t.until("Website");
+    await t.press("https://new.example.com", "enter");
+    await pick("Done");
+    await pick("Go ahead");
+    await approve();
+    expect(sent("/v2/gbp/update-location/")).toHaveLength(1);
+    expect(t.shown()).toContain("--website https://new.example.com");
     await quit(done);
   });
 

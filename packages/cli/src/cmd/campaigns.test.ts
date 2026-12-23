@@ -61,7 +61,7 @@ const interrupted = () => {
 const balance = (credits: number) => ok({ credits: { total_usable_credits: credits } });
 const campaign = (over: object = {}) => ({
   report_key: KEY, name: "Weekly", status: "scheduled", frequency: "every week",
-  last_run: BEFORE, last_run_date: "12/29/2025 4:20 AM", next_run: "1768600000", next_run_date: "1/16/2026 4:46 PM", ...over,
+  last_run: BEFORE, last_run_date: "12/29/2025 4:20 AM", next_run: "1768600000", next_run_date: "1/16/2026 4:46 PM", credits_per_run: 300, ...over,
 });
 const listed = (over: object = {}) => ok({ reports: [campaign(over)], next_token: false });
 /** A run reads the list before asking and again before sending. */
@@ -466,19 +466,26 @@ describe("campaigns run", () => {
   test("sends one run", async () => {
     const r = await call(["run", KEY, "--yes"]);
     expect(r.code).toBe(0);
-    expect(json(r)).toEqual({ campaign_key: KEY, name: "Weekly", status: "running" });
-    expect(r.stderr).toContain("how many is not known");
+    expect(json(r)).toEqual({ campaign_key: KEY, name: "Weekly", status: "running", credits: 300, approximate: true });
+    expect(r.stderr).toContain("This run will use about 300 credits.");
     expect(r.stderr).toContain(`Campaign key: ${KEY}. Do not run it again.`);
     expect(r.stderr).toContain(`localfalcon campaigns wait ${KEY}`);
     expect(paid().map((q) => q.fields)).toEqual([{ campaign_key: KEY }]);
   });
 
-  test("an unknown cost cannot be held to a limit", async () => {
-    expect((await call(["run", KEY, "--max-credits", "99999", "--yes"])).code).toBe(4);
+  test.each([undefined, "", null, 0, "many"])("nothing is sent when the cost is %p, whatever was approved", async (credits_per_run) => {
+    for (const command of ["run", "resume"]) {
+      for (const approval of [["--yes"], ["--max-credits", "99999"]]) {
+        answers[LIST] = () => listed({ credits_per_run, status: command === "resume" ? "paused" : "scheduled" });
+        const r = await call([command, KEY, ...approval]);
+        expect(r).toMatchObject({ code: 1, stdout: "" });
+        expect(r.stderr).toContain("did not say what a run of this campaign costs. Nothing was sent.");
+      }
+    }
     expect(paid()).toHaveLength(0);
   });
 
-  test.each([[300, "300", 0], ["300", "300", 0], [300, "299", 4], ["", "300", 4], [null, "300", 4], [0, "300", 4]])(
+  test.each([[300, "300", 0], ["300", "300", 0], [300, "299", 4]])(
     "credits_per_run %p with a limit of %s exits %d",
     async (credits_per_run, limit, code) => {
       answers[LIST] = () => listed({ credits_per_run });
@@ -495,23 +502,11 @@ describe("campaigns run", () => {
     expect(paid()).toHaveLength(1);
   });
 
-  test("an unknown cost shows the number of scans and the grid when the list has them", async () => {
-    answers[LIST] = () => listed({ scans: "12", grid_size: "9" });
-    expect((await call(["run", KEY, "--yes"])).stderr).toMatch(/12 scans.*9x9 grid/);
-    expect(paid()).toHaveLength(1);
-    const limited = await call(["run", KEY, "--max-credits", "99999"]);
-    expect(limited.code).toBe(4);
-    expect(limited.stderr).toMatch(/12 scans.*9x9 grid[^]*Nothing was sent.*Work it out.*ask the user.*--yes/);
-    answers[LIST] = () => listed({ scans: "0", grid_size: false });
-    expect((await call(["run", KEY, "--yes"])).stderr).not.toMatch(/0 scans|grid/);
-    expect(paid()).toHaveLength(2);
-  });
-
   test.each<[string, Reply, number, string]>([
     ["is running", listed({ status: "running", last_run: AFTER }), 4, `localfalcon campaigns wait ${KEY}`],
     ["has run since", listed({ last_run: AFTER }), 4, `localfalcon campaigns wait ${KEY}`],
     ["costs more", listed({ credits_per_run: 301 }), 4, "cost"],
-    ["no longer has a cost", listed(), 4, "cost"],
+    ["no longer has a cost", listed({ credits_per_run: undefined }), 1, "cost"],
     ["is gone", ok({ reports: [] }), 1, "Nothing was sent"],
     ["cannot be read", refused(500, "Broken."), 1, "Nothing was sent"],
   ])("a campaign that %s by the time it is approved is not run", async (_name, second, code, message) => {
@@ -519,15 +514,6 @@ describe("campaigns run", () => {
     const r = await call(["run", KEY], { ...TERMINAL, ask: async () => { expect(sent(LIST)).toHaveLength(1); return "y"; } });
     expect(r).toMatchObject({ code, stdout: "" });
     expect(r.stderr).toContain(message);
-    expect(r.stderr).toContain("Nothing was sent");
-    expect(paid()).toHaveLength(0);
-  });
-
-  test.each([{ scans: "13" }, { grid_size: "11" }, { scans: undefined }])("an unknown cost whose size changed to %p is not run", async (change) => {
-    const size = { scans: "12", grid_size: "9" };
-    answers[LIST] = (_r, n) => listed(n ? { ...size, ...change } : size);
-    const r = await call(["run", KEY, "--yes"]);
-    expect(r).toMatchObject({ code: 4, stdout: "" });
     expect(r.stderr).toContain("Nothing was sent");
     expect(paid()).toHaveLength(0);
   });
@@ -578,8 +564,11 @@ describe("campaigns run", () => {
     expect(requests).toHaveLength(0);
   });
 
-  test("without approval nothing is sent", async () => {
-    expect((await call(["run", KEY])).code).toBe(4);
+  test("without approval nothing is sent, and the reply says what to add", async () => {
+    const r = await call(["run", KEY]);
+    expect(r).toMatchObject({ code: 4, stdout: "" });
+    expect(r.stderr).toContain("add --max-credits 300, or a higher number");
+    expect(r.stderr).not.toMatch(/ask the user|asking them/i);
     expect(paid()).toHaveLength(0);
   });
 
@@ -742,6 +731,24 @@ describe("campaigns run --wait", () => {
   });
 });
 
+describe("a run with fewer reports than scans", () => {
+  const over = (scans: unknown): Answer => (_r, n) => (n < BEFORE_SENDING ? listed({ scans }) : listed({ status: n === BEFORE_SENDING ? "running" : "scheduled", last_run: AFTER, scans }));
+
+  test.each([[["run", KEY, "--yes", "--wait"]], [["wait", KEY]]])("%p prints what there is and exits 6", async (argv) => {
+    answers[LIST] = argv[0] === "run" ? over("6") : () => listed({ last_run: AFTER, scans: "6" });
+    const r = await call(argv);
+    expect(r.code).toBe(6);
+    expect(json(r)).toMatchObject({ scans: 6, reports: [printed("r1"), printed("r2")] });
+    expect(r.stderr).toMatch(/only 2 of its 6 scans have reports.*Do not run it again/);
+    expect(r.stderr).toContain(`localfalcon campaigns wait ${KEY}`);
+  });
+
+  test.each(["2", 2, "1", undefined, false])("%p scans is no shortfall", async (scans) => {
+    answers[LIST] = () => listed({ last_run: AFTER, scans });
+    expect((await call(["wait", KEY])).code).toBe(0);
+  });
+});
+
 describe("campaigns wait", () => {
   test("on a campaign that is not running it looks again, and then prints the reports of its last run", async () => {
     const time = clock();
@@ -839,6 +846,13 @@ describe("campaigns pause", () => {
     expect(requests.map((q) => q.path)).toEqual([PAUSE]);
   });
 
+  test("is tried again after too many requests", async () => {
+    const accept = answers[PAUSE];
+    answers[PAUSE] = (r, n) => (n < 2 ? refused(429, "Too many requests.") : accept(r, n));
+    expect((await call(["pause", KEY])).code).toBe(0);
+    expect(sent(PAUSE)).toHaveLength(3);
+  });
+
   test("one that is paused already is done", async () => {
     answers[PAUSE] = () => said("This campaign is aleady paused.");
     const r = await call(["pause", KEY]);
@@ -848,8 +862,20 @@ describe("campaigns pause", () => {
   });
 
   test.each<[string, Answer]>([
+    ["a server error", () => refused(500, "Broken.")],
+    ["a dropped connection", dropped],
+    ["a reply that stops after its headers", stalled],
+  ])("%s leaves it unknown, and says that pausing again is safe", async (name, answer) => {
+    answers[PAUSE] = answer;
+    const r = await call(["pause", KEY], name.startsWith("a reply") ? soon : {});
+    expect(r).toMatchObject({ code: 5, stdout: "" });
+    expect(r.stderr).toMatch(/may or may not be paused.*localfalcon campaigns list --all.*Pausing it again is safe/);
+  });
+
+  test.each<[string, Answer]>([
     ["running", () => said("Your campaign is currently running.")],
     ["not one that can be paused", () => said("This campaign cannot be paused.")],
+    ["part of a paused account", () => said("Your account is paused.")],
     ["not found", () => refused(404, "The campaign you requested is not available.")],
   ])("a campaign that is %s exits 1", async (_name, answer) => {
     answers[PAUSE] = answer;
@@ -864,7 +890,7 @@ describe("campaigns resume", () => {
     const r = await call(["resume", KEY, "--yes"]);
     expect(r.code).toBe(0);
     expect(json(r)).toEqual({ campaign_key: KEY, name: "Weekly", status: "scheduled", next_run: "1768600000", next_run_date: "1/16/2026 4:46 PM" });
-    expect(r.stderr).toContain("Each run of this campaign will use credits, but how many is not known.");
+    expect(r.stderr).toContain("Each run of this campaign will use about 300 credits.");
     expect(r.stderr).toMatch(/repeats every week/);
     expect(r.stderr).toMatch(/run may follow soon/);
     expect(r.stderr).toContain(`Campaign key: ${KEY}`);
@@ -915,7 +941,7 @@ describe("campaigns resume", () => {
 
   test.each([
     [["--start-date", "2026-03-01"], 2], [["--start-time", "9:00 AM"], 2], [["--start-date", "2026-02-30", "--start-time", "9:00 AM"], 2],
-    [["--start-date", "2026-03-01", "--start-time", "9"], 2], [["--max-credits", "5000"], 4],
+    [["--start-date", "2026-03-01", "--start-time", "9"], 2], [["--max-credits", "299"], 4],
   ])("%p exits %d and sends nothing", async (more, code) => {
     expect((await call(["resume", KEY, "--yes", ...more])).code).toBe(code);
     expect(paid()).toHaveLength(0);

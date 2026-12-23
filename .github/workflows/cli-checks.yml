@@ -5,6 +5,11 @@ name: CLI checks
 
 on:
   workflow_call:
+    inputs:
+      pack:
+        description: Keep the packages that were tested, for the release to publish
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,3 +69,21 @@ jobs:
       - name: Test
         if: matrix.node == '24'
         run: bun test packages/cli
+
+      # The same files under both names. The first is the one people are told about.
+      - name: Pack
+        if: inputs.pack && matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        working-directory: packages/cli
+        run: |
+          mkdir -p "$RUNNER_TEMP/packages"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/packages"
+          npm pkg set name=@local-falcon/cli
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/packages"
+
+      - name: Keep the packages
+        if: inputs.pack && matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-packages
+          path: ${{ runner.temp }}/packages/*.tgz
+          if-no-files-found: error

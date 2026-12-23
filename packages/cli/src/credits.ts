@@ -1,17 +1,16 @@
 import { callSpending, outcomeUnknown, type SpendingOptions } from "./api.js";
 import { getAccount } from "./cmd/account.js";
 import type { Ctx, Io, Option } from "./commands.js";
-import { getApiKey } from "./config.js";
 import { CliError, EXIT, wentThrough } from "./errors.js";
 import { emit, type ListView } from "./output.js";
 import { personPresent } from "./person.js";
 import type { Interrupt } from "./wait.js";
 
 /**
- * What a request will use. No number means that it is not known; `atMost` that it can be less.
+ * What a request will use. `atMost` says that it can be less.
  * `ifShort` says what happens when the balance is below it.
  */
-export type Cost = { credits?: number; approximate?: boolean; atMost?: boolean; note?: string; ifShort?: string };
+export type Cost = { credits: number; approximate?: boolean; atMost?: boolean; note?: string; ifShort?: string };
 
 const AI_ANALYSIS_CREDITS = 25;
 
@@ -61,7 +60,7 @@ export function campaignCost(input: CampaignInput): Cost & { scans: number } {
     const platforms = platformScans(own?.platforms ?? input.platforms, input.keywordType);
     const here = platforms.count * input.keywords.length;
     scans += here;
-    credits += here * (scanCost(own?.grid ?? input.grid, input.ai === true).credits ?? 0);
+    credits += here * scanCost(own?.grid ?? input.grid, input.ai === true).credits;
     uncertain ||= platforms.uncertain;
   }
   return {
@@ -93,9 +92,9 @@ export function highestCampaignCost(input: CampaignInput, unsure: { placeId: str
 export const approvalOptions: Record<string, Option> = {
   "max-credits": {
     type: "string",
-    help: "Go ahead without asking, but only if the cost shown is at most this many credits. Limits the credits used, not what auto recharge may add",
+    help: "Go ahead without asking if the cost shown is at most this many credits; otherwise nothing is sent. Limits the credits used, not what auto recharge may add",
   },
-  yes: { type: "boolean", help: "Go ahead without asking; --max-credits still applies" },
+  yes: { type: "boolean", help: "Go ahead without asking, with no limit unless --max-credits is given too" },
 };
 
 export function maxCredits({ opts }: Ctx): number | undefined {
@@ -125,14 +124,14 @@ export async function confirm({ io }: Ctx, interrupt: Interrupt): Promise<boolea
 
 /**
  * Shows what a request will use, and returns only if it may be sent. `what` starts a
- * sentence, as in "This scan". The caller keeps `interrupt` until the request is sent.
+ * sentence, as in "This scan". `apiKey` is the one the request will be sent with, so that the balance is
+ * that of the same account. The caller keeps `interrupt` until the request is sent.
  */
-export async function approve(ctx: Ctx, cost: Cost, what: string, interrupt: Interrupt): Promise<void> {
+export async function approve(ctx: Ctx, apiKey: string, cost: Cost, what: string, interrupt: Interrupt): Promise<void> {
   const { io, opts } = ctx;
   const limit = maxCredits(ctx);
-  const { key } = getApiKey(io);
   const balance = await interrupt.race(
-    () => getAccount(io, key).then(
+    () => getAccount(io, apiKey).then(
       (account): number | undefined => account.credits,
       (error) => {
         if (error instanceof CliError && error.exit === EXIT.signIn) throw error;
@@ -145,12 +144,12 @@ export async function approve(ctx: Ctx, cost: Cost, what: string, interrupt: Int
   const { credits } = cost;
   const qualifier = cost.atMost ? "up to " : cost.approximate ? "about " : "";
   const lines = [
-    credits === undefined ? `${what} will use credits, but how many is not known.` : `${what} will use ${qualifier}${inCredits(credits)}.`,
+    `${what} will use ${qualifier}${inCredits(credits)}.`,
     ...(cost.note ? [cost.note] : []),
     balance === undefined ? "Your balance could not be read." : `Your balance is ${inCredits(balance)}.`,
     "If auto recharge is on in your account, it may add credits.",
   ];
-  if (credits !== undefined && balance !== undefined && balance < credits) {
+  if (balance !== undefined && balance < credits) {
     lines.push(["Warning: your balance is below this cost.", cost.ifShort].filter(Boolean).join(" "));
   }
   io.err(`${lines.join("\n")}\n`);
@@ -159,19 +158,12 @@ export async function approve(ctx: Ctx, cost: Cost, what: string, interrupt: Int
     throw new CliError(`${reason} Nothing was sent.`, EXIT.notRun);
   };
   if (limit !== undefined) {
-    if (credits === undefined) {
-      throw new CliError(
-        "The cost is not known, so it cannot be held to --max-credits. Nothing was sent. " +
-          "Work it out from the scans and the grid shown above, ask the user, and if they agree use --yes in place of --max-credits.",
-        EXIT.notRun,
-      );
-    }
     if (credits > limit) return refuse(`The cost is above --max-credits ${limit}.`);
     return;
   }
   if (opts.yes) return;
   if (!personPresent(io)) {
-    return refuse("This uses credits, so it needs approval: add --yes, or --max-credits <n> to set a limit.");
+    return refuse(`Without a terminal, this needs a spending limit: add --max-credits ${credits}, or a higher number. (--yes goes ahead with no limit.)`);
   }
   if (!(await confirm(ctx, interrupt))) return refuse("Not approved.");
   io.err("\n");

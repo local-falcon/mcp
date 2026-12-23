@@ -148,11 +148,11 @@ async function ask(s: Screen, command: Command, field: Field, answers: Answers, 
 }
 
 /** Goes through the optional answers for as long as the person likes. */
-async function askMore(s: Screen, command: Command, more: Field[], answers: Answers): Promise<void> {
+async function askMore(s: Screen, command: Command, more: Field[], answers: Answers, title = "More options"): Promise<void> {
   let last: Field | undefined;
   for (;;) {
     const items = more.map((f) => ({ label: f.label, hint: answers[f.name]?.shown ?? f.help, value: f as Field | true }));
-    const field = await select(s.io, "More options", [{ label: "Done", value: true }, ...items], {
+    const field = await select(s.io, title, [{ label: "Done", value: true }, ...items], {
       context: linesAbove(s, command, answers)(),
       initial: (value) => value === last,
     });
@@ -170,11 +170,15 @@ async function askMore(s: Screen, command: Command, more: Field[], answers: Answ
  * a question. `resume` starts at the end, for answers that turned out not to work.
  */
 export async function askAll(s: Screen, command: Command, answers: Answers, resume: boolean): Promise<boolean> {
-  const { asked, more } = fieldsOf(command);
+  const { asked, more, oneOf } = fieldsOf(command);
   const steps = asked.map((field) => () => ask(s, command, field, answers, false));
   if (more.length) {
     steps.push(async () => {
       for (;;) {
+        if (oneOf && !more.some((f) => answers[f.name])) {
+          await askMore(s, command, more, answers, "What do you want to change?");
+          if (!more.some((f) => answers[f.name])) return false;
+        }
         const hint = command.credits ? "shows the cost first, and asks before using credits" : undefined;
         const go = await select(s.io, "Ready", [
           { label: "Go ahead", hint, value: true },

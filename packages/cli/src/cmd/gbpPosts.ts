@@ -1,8 +1,7 @@
 import type { GbpPostMediaInput } from "../../../../localfalcon.js";
 import type { Ctx, Option } from "../commands.js";
-import type { Change } from "../confirm.js";
 import { choiceValue, dateValue, ELSEWHERE, linkValue, listValue, objectValue, readFields, textValue, timeValue } from "./gbpInput.js";
-import { objectIn, textIn, unreadable, type Planned } from "./gbpState.js";
+import { objectIn, textIn, unreadable, type Change, type Planned } from "./gbpState.js";
 import { usage } from "./shared.js";
 
 const SUMMARY_MOST = 1500;

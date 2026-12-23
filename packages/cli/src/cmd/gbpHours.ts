@@ -1,7 +1,6 @@
 import type { Ctx, Option } from "../commands.js";
-import type { Change } from "../confirm.js";
 import { choiceValue, dateValue, ELSEWHERE, listValue, objectValue, readFields, timeValue } from "./gbpInput.js";
-import { listIn, objectIn, unreadable, type Planned } from "./gbpState.js";
+import { listIn, objectIn, unreadable, type Change, type Planned } from "./gbpState.js";
 import { usage } from "./shared.js";
 
 const DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];

@@ -2,7 +2,7 @@ import type { Ctx } from "../commands.js";
 import { clean } from "./gbpState.js";
 import { isDate, readFileFields, usage } from "./shared.js";
 
-// What a person would not see in the preview, and so could not approve: control characters other than tab and
+// What nobody would see in the preview or on the profile: control characters other than tab and
 // newline, and characters that are not drawn or that reorder text.
 const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u2800\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
@@ -34,7 +34,7 @@ export function textValue(value: unknown, label: string, most?: number): string 
   if (value !== null && typeof value !== "string") throw usage(`${label} must be text.`);
   const text = clean(value ?? "");
   if (!text) throw usage(`${label} is empty. Emptying a field is not possible here. ${ELSEWHERE}`);
-  if (UNSEEN.test(text.replace(NEEDED, ""))) throw usage(`${label} has characters that cannot be seen, so they could not be shown for approval. Take them out.`);
+  if (UNSEEN.test(text.replace(NEEDED, ""))) throw usage(`${label} has characters that cannot be seen. Take them out.`);
   const length = [...text].length;
   if (most !== undefined && length > most) throw usage(`${label} has ${length} characters. The most is ${most}.`);
   return text;

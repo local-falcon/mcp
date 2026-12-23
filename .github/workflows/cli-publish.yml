@@ -1,7 +1,8 @@
 name: Publish the CLI to npm
 
-# Publishes packages/cli as @local-falcon/cli when a tag "cli-v" + its version is pushed.
-# npm trusts this file and the environment "npm-cli" (trusted publishing), so there is no npm token.
+# Publishes packages/cli as localfalcon, and the same files as @local-falcon/cli, when a tag "cli-v" + its
+# version is pushed. For both, npm trusts this file and the environment "npm-cli" (trusted publishing), so
+# there is no npm token.
 
 on:
   push:
@@ -9,6 +10,11 @@ on:
 
 permissions:
   contents: read
+
+# One release at a time, and none is stopped half way.
+concurrency:
+  group: cli-publish
+  cancel-in-progress: false
 
 jobs:
   # Stops the release if the tag is not exactly "cli-v" + the version, or the commit is not on main.
@@ -41,6 +47,8 @@ jobs:
   test:
     needs: verify
     uses: ./.github/workflows/cli-checks.yml
+    with:
+      pack: true
 
   publish:
     needs: test
@@ -50,10 +58,12 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Nothing is checked out, installed or built in this job, because it can publish.
+      - name: Get the packages that were tested
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
+          name: cli-packages
+          path: packages
 
       # Trusted publishing needs Node 22.14 and npm 11.5.1 or later. Node 24 comes with both.
       - name: Setup Node.js
@@ -63,15 +73,23 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
 
-      # This job can publish, so no package runs a script while it is installed. The build step below
-      # still runs the code of the build tools, at the versions in the lockfile.
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - name: Check the version of npm
+        run: |
+          printf '11.5.1\n%s\n' "$(npm --version)" | sort --version-sort --check=quiet
 
-      - name: Build
-        run: npm run build
-        working-directory: packages/cli
-
+      # A name that has this version already is skipped, so a run that stopped half way can be run again.
+      # A version such as 1.0.0-beta.1 does not become what people get by default.
       - name: Publish to npm
-        run: npm publish --provenance --access public
-        working-directory: packages/cli
+        run: |
+          version="${TAG#cli-v}"
+          case "$version" in *-*) channel=next ;; *) channel=latest ;; esac
+          for name in localfalcon @local-falcon/cli; do
+            file="$(echo "$name" | tr -d '@' | tr '/' '-')-$version.tgz"
+            if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
+              echo "$name $version is already published."
+            else
+              npm publish "./packages/$file" --provenance --access public --tag "$channel"
+            fi
+          done
+        env:
+          TAG: ${{ github.ref_name }}

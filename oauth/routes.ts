@@ -416,7 +416,8 @@ async function handleCallback(req: Request, res: Response): Promise<void> {
     const redirectUrl = new URL(storedState.clientRedirectUri);
     redirectUrl.searchParams.set("code", code as string);
     redirectUrl.searchParams.set("state", state as string);
-    console.log(`[OAuth] Showing success page, will redirect to: ${redirectUrl.toString()}`);
+    // The full address carries the authorization code, so only where it goes is logged.
+    console.log(`[OAuth] Showing success page, will redirect to: ${redirectUrl.origin}`);
     sendNoncedPage(res, 200, (nonce) => generateSuccessPage(redirectUrl.toString(), nonce));
     return;
   }

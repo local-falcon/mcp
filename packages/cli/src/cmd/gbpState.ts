@@ -1,9 +1,23 @@
 import { getGbpLocation, listGbpPosts, listGbpReviews } from "../../../../localfalcon.js";
 import { callApi } from "../api.js";
 import type { Io } from "../commands.js";
-import type { Change, Edit } from "../confirm.js";
 import { CliError, EXIT } from "../errors.js";
 import { dataOf } from "./shared.js";
+
+/** One change to a field, as it is shown. */
+export type Change = { field: string; now: string | null; next: string };
+
+/** Everything that is approved: what was shown, and what will be sent. */
+export type Edit = {
+  action: string;
+  business: { place_id: string; name: string; address: string | null };
+  /** The review or post. */
+  target?: string;
+  /** What is shown next to the changes, such as the review that is replied to. */
+  about: [label: string, value: string][];
+  changes: Change[];
+  send: object;
+};
 
 /** What an edit comes to, worked out from what is on Google now. */
 export type Planned = {
@@ -18,6 +32,13 @@ export type Planned = {
 };
 
 export const unreadable = (what: string) => new CliError(`Local Falcon sent ${what} that could not be read. Nothing was sent.`, EXIT.apiFailure);
+
+/** JSON with the names in order, so that equal values are always the same text. */
+export function stable(value: unknown): string {
+  return JSON.stringify(value, (_name, v) =>
+    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v,
+  );
+}
 
 /** One line end and no space around, as texts are both compared and sent. */
 export const clean = (text: string) => text.replace(/\r\n?/g, "\n").trim();

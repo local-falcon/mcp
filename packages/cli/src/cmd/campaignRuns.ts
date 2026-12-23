@@ -24,7 +24,7 @@ export const campaignApproval: Record<string, Option> = {
   "max-credits": {
     type: "string",
     help:
-      "Go ahead without asking, but only if the cost shown for one run is at most this many credits. " +
+      "Go ahead without asking if the cost shown for one run is at most this many credits; otherwise nothing is sent. " +
       "It is checked now, and limits neither later runs nor what auto recharge may add",
   },
 };
@@ -45,19 +45,12 @@ async function findBeforeSending(io: Io, apiKey: string, key: string, interrupt:
 }
 
 /**
- * What one run costs, when the list says so. `credits_per_run` must be the total for a run of the
- * whole campaign, with what AI Analysis adds. That part varies a little, and nothing here shows
- * whether it is included, so the figure is approximate.
+ * What one run costs: the list's total for the whole campaign, with what AI Analysis adds. It is
+ * worked out before the run, which can differ a little, so the figure is approximate.
  */
-function listedCost({ credits_per_run: credits, scans, grid_size: grid }: any): Cost {
-  const known = (typeof credits === "number" || (typeof credits === "string" && credits.trim() !== "")) && Number(credits) > 0;
-  const short = "Local Falcon may recharge it, or pause the campaign and email you.";
-  if (known) return { credits: Number(credits), approximate: true, ifShort: short };
-  const size = [
-    Number(scans) > 0 && `${Number(scans)} scan${Number(scans) === 1 ? "" : "s"} for each run`,
-    Number(grid) > 0 && `a ${Number(grid)}x${Number(grid)} grid, unless a location has its own`,
-  ].filter(Boolean);
-  return { note: [size.length > 0 && `The campaign has ${size.join(", and ")}.`, `If your balance is too low for it: ${short}`].filter(Boolean).join("\n") };
+function listedCost({ credits_per_run: credits }: any): Cost {
+  if (!(Number(credits) > 0)) throw new CliError("Local Falcon did not say what a run of this campaign costs. Nothing was sent.", EXIT.apiFailure);
+  return { credits: Number(credits), approximate: true, ifShort: "Local Falcon may recharge it, or pause the campaign and email you." };
 }
 
 /** How often a campaign repeats. Only "one time" means that it does not. */
@@ -82,7 +75,7 @@ async function runCampaign(ctx: Ctx, interrupt: Interrupt): Promise<void> {
   const first = await findBeforeSending(io, apiKey, key, interrupt);
   if (first.campaign.status === "running") throw alreadyRunning("This campaign is already running.");
   const approved = listedCost(first.campaign);
-  await approve(ctx, withNotes(approved, "This is one run now, as well as any that are scheduled.", LIMIT_NOTE), "This run", interrupt);
+  await approve(ctx, apiKey, withNotes(approved, "This is one run now, as well as any that are scheduled.", LIMIT_NOTE), "This run", interrupt);
 
   // A scheduled run can start while the question waits for its answer, and a second run would be paid for as well.
   const found = await findBeforeSending(io, apiKey, key, interrupt, first.page);
@@ -91,10 +84,8 @@ async function runCampaign(ctx: Ctx, interrupt: Interrupt): Promise<void> {
     throw alreadyRunning("A run of this campaign has started in the meantime.");
   }
   const cost = listedCost(campaign);
-  // Without a cost, the number of scans and the grid are what was shown in its place.
-  const resized = ["scans", "grid_size"].some((field) => String(campaign[field]) !== String(first.campaign[field]));
-  if (approved.credits === undefined ? resized : !(cost.credits !== undefined && cost.credits <= approved.credits)) {
-    throw new CliError("The cost or size of a run is no longer what was shown. Nothing was sent. See what it is now with the same command.", EXIT.notRun);
+  if (cost.credits > approved.credits) {
+    throw new CliError("A run now costs more than was shown. Nothing was sent. See what it is now with the same command.", EXIT.notRun);
   }
 
   // The only place a run is sent. From here on, no failure may read as "nothing happened".
@@ -154,6 +145,7 @@ async function resumeCampaign(ctx: Ctx, interrupt: Interrupt): Promise<void> {
   const when = start && describeStart(start, io.now(), "next");
   await approve(
     ctx,
+    apiKey,
     withNotes(
       listedCost(campaign),
       describeRepeat(campaign.frequency),
@@ -206,10 +198,8 @@ export const runCommands: Command[] = [
       wait: { type: "boolean", help: "Wait for the run to finish and print its scan reports" },
       timeout: { ...waitTimeout, help: "With --wait: how long to wait, such as 90s, 15m or 2h" },
     },
-    examples: ["localfalcon campaigns run 1a2b3c4d5e6f7a8", "localfalcon campaigns run 1a2b3c4d5e6f7a8 --yes --wait --timeout 2h"],
-    credits:
-      "1 for each grid point of every scan, and about 25 more for each scan with AI Analysis. " +
-      "When Local Falcon does not give the total for a campaign, the command says so, and --max-credits sends nothing",
+    examples: ["localfalcon campaigns run 1a2b3c4d5e6f7a8", "localfalcon campaigns run 1a2b3c4d5e6f7a8 --max-credits 500 --wait --timeout 2h"],
+    credits: "1 for each grid point of every scan, and about 25 more for each scan with AI Analysis. The total is shown first",
     menu,
     run: (ctx) => withInterrupt((interrupt) => runCampaign(ctx, interrupt)),
   },
@@ -234,7 +224,7 @@ export const runCommands: Command[] = [
       ...campaignApproval,
     },
     examples: [
-      "localfalcon campaigns resume 1a2b3c4d5e6f7a8",
+      "localfalcon campaigns resume 1a2b3c4d5e6f7a8 --max-credits 500",
       'localfalcon campaigns resume 1a2b3c4d5e6f7a8 --start-date 2030-03-01 --start-time "9:00 AM"',
     ],
     credits: "none to resume, but every run after it uses credits",

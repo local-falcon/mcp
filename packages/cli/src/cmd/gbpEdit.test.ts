@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CliError, EXIT } from "../errors.js";
 import { dropped, gbpHarness, ok, person, PLACE, POST, post, profile, refused, REVIEW, review } from "./testGbp.js";
@@ -21,15 +21,6 @@ function file(data: unknown): string {
   writeFileSync(path, typeof data === "string" ? data : JSON.stringify(data));
   return path;
 }
-/** The code from a run without a terminal, which must not have sent anything. */
-async function codeFor(argv: string[]): Promise<string> {
-  const before = edits().length;
-  const r = await call(argv);
-  expect(r.code).toBe(EXIT.notRun);
-  expect(edits().length).toBe(before);
-  return JSON.parse(r.stdout).confirm;
-}
-
 const ALL: [string, string[], string][] = [
   ["reply", reply(), "/v2/gbp/reply-review/"],
   ["post create", create(), "/v2/gbp/create-post/"],
@@ -38,187 +29,68 @@ const ALL: [string, string[], string][] = [
 ];
 
 describe("without a terminal", () => {
-  test.each(ALL)("%s: shows the change and a code, and only the second run sends it, once", async (_name, argv, path) => {
-    const first = await call(argv);
-    expect(first.code).toBe(EXIT.notRun);
-    expect(edits()).toEqual([]);
-    const shown = JSON.parse(first.stdout);
-    expect(Object.keys(shown)).toEqual(["status", "business", "action", "changes", "confirm", "expires"]);
-    expect(shown.status).toBe("needs_confirmation");
-    expect(shown.business).toEqual({ place_id: PLACE, name: "Example Cafe", address: "118 Harbor St, Erie, PA, 16501, US" });
-    expect(shown.confirm).toMatch(/^\d+\.[0-9a-f]{16}$/);
-    expect(shown.expires).toBe(new Date(h.clock.now + 600_000).toISOString());
-    expect(first.stderr).toContain("Example Cafe");
-    expect(first.stderr).toContain("118 Harbor St");
-    expect(first.stderr).toContain("wait for their answer");
-    expect(first.stderr).toContain("--confirm");
-
-    const second = await call([...argv, "--confirm", shown.confirm]);
-    expect(second.code).toBe(0);
-    expect(edits().map((r) => r.path)).toEqual([path]);
-    expect(JSON.parse(second.stdout)).toBeObject();
+  test.each(ALL)("%s: --yes sends it in one call, once, after one look at the profile", async (_name, argv, path) => {
+    const r = await call([...argv, "--yes"]);
+    expect(r.code).toBe(0);
+    expect(edits().map((q) => q.path)).toEqual([path]);
+    expect(h.requests.filter((q) => q.path === "/v2/gbp/location/")).toHaveLength(1);
+    expect(JSON.parse(r.stdout)).toBeObject();
+    expect(r.stderr).toContain("Example Cafe");
     for (const field of ["clear", "replace", "confirm", "status"]) expect(edits()[0].fields).not.toHaveProperty(field);
+    expect(existsSync(h.folder())).toBe(false);
   });
 
-  test("a code works once, and is not renewed by a refusal", async () => {
-    const code = await codeFor(reply());
-    expect((await call(reply(undefined, "--confirm", code))).code).toBe(0);
-    const again = await call(reply(undefined, "--confirm", code));
-    expect(again.code).toBe(EXIT.notRun);
-    expect(again.stderr).toContain("already been used");
-    expect(again.stdout).toBe("");
-    expect(edits().length).toBe(1);
-  });
-
-  test("two runs at once with one code send one edit", async () => {
-    const code = await codeFor(create());
-    const both = await Promise.all([call(create("--confirm", code)), call(create("--confirm", code))]);
-    expect(both.map((r) => r.code).sort()).toEqual([0, EXIT.notRun]);
-    expect(edits().length).toBe(1);
-  });
-
-  test.each([
-    ["text", () => reply("Thank you."), {}],
-    ["business", () => reply().map((a) => (a === PLACE ? `${PLACE}7` : a)), {}],
-    ["account", () => reply(), { env: { LOCAL_FALCON_API_KEY: "another-key" } }],
-    ["command", () => ["gbp", "post", "create", ...at, "--summary", "Thank you, Sam."], {}],
-  ])("a code is refused for another %s", async (_name, argv, over) => {
-    const code = await codeFor(reply());
-    const r = await call([...argv(), "--confirm", code], over);
-    expect(r.code).toBe(EXIT.notRun);
-    expect(r.stderr).toContain("does not match");
-    expect(r.stdout).toBe("");
+  test.each(ALL)("%s: without --yes nothing is sent, and the reply says what to add", async (_name, argv) => {
+    const r = await call(argv);
+    expect(r).toMatchObject({ code: EXIT.notRun, stdout: "" });
+    expect(r.stderr).toContain("add --yes to send this. Nothing was sent.");
+    expect(r.stderr).not.toMatch(/ask the user|wait for/i);
     expect(edits()).toEqual([]);
   });
 
-  test("a code is refused for another review or post", async () => {
-    h.answers()["/v2/gbp/reviews/"] = ({ fields }) => ok({ locations: [{ reviews: [review({ review_id: fields.review_id })] }] });
-    h.answers()["/v2/gbp/posts/"] = ({ fields }) => ok({ posts: [post({ post_id: fields.post_id })] });
-    for (const [argv, id] of [[reply(), REVIEW], [update("--summary", "New"), POST]] as const) {
-      const code = await codeFor([...argv]);
-      const r = await call([...argv.map((a) => (a === id ? "99" : a)), "--confirm", code]);
-      expect(r.code).toBe(EXIT.notRun);
-      expect(r.stderr).toContain("does not match");
+  test.each([[[]], [["--yes"]]])("--dry-run shows every edit and sends none, with %p too", async (more) => {
+    for (const [, argv] of ALL) {
+      for (const over of [{}, person().io]) {
+        const r = await call([...argv, "--dry-run", "--json", ...more], over);
+        expect(r.code).toBe(0);
+        const shown = JSON.parse(r.stdout);
+        expect(Object.keys(shown)).toEqual(["status", "action", "business", "changes"]);
+        expect(shown.status).toBe("dry_run");
+        expect(shown.business).toEqual({ place_id: PLACE, name: "Example Cafe", address: "118 Harbor St, Erie, PA, 16501, US" });
+        expect(shown.changes[0]).toContainKeys(["field", "now", "will_be"]);
+        expect(r.stderr).toContain("Nothing was sent.");
+      }
     }
-    expect(edits()).toEqual([]);
-  });
-
-  test("a code is refused once what is on Google has changed", async () => {
-    const code = await codeFor(reply());
-    h.answers()["/v2/gbp/reviews/"] = () => ok({ locations: [{ reviews: [review({ reply: "Thanks from a colleague." })] }] });
-    const r = await call(reply(undefined, "--confirm", code));
-    expect(r.code).toBe(EXIT.notRun);
-    expect(r.stderr).toContain("does not match");
-    expect(edits()).toEqual([]);
-  });
-
-  test("a code lasts 10 minutes", async () => {
-    const code = await codeFor(phone());
-    h.clock.now += 599_000;
-    expect((await call(phone("--confirm", code))).code).toBe(0);
-    const late = await codeFor(phone());
-    h.clock.now += 600_000;
-    const r = await call(phone("--confirm", late));
-    expect(r.code).toBe(EXIT.notRun);
-    expect(r.stderr).toContain("expired");
-    expect(edits().length).toBe(1);
-  });
-
-  test("a code that lasts longer than any that is given is refused", async () => {
-    const code = await codeFor(phone());
-    h.clock.now -= 1_000;
-    const r = await call(phone("--confirm", code));
-    expect(r.code).toBe(EXIT.notRun);
-    expect(edits()).toEqual([]);
-  });
-
-  test("an expiry cannot be changed", async () => {
-    const [expiry, mark] = (await codeFor(phone())).split(".");
-    h.clock.now += 600_000;
-    const r = await call(phone("--confirm", `${Number(expiry) + 600}.${mark}`));
-    expect(r.code).toBe(EXIT.notRun);
-    expect(edits()).toEqual([]);
-  });
-
-  test.each(["", "yes", "1.2", "../../x", "1800000600.zzzzzzzzzzzzzzzz"])("%p is not a code", async (code) => {
-    const r = await call(phone(`--confirm=${code}`));
-    expect(r.code).toBe(EXIT.notRun);
-    expect(r.stdout).toBe("");
     expect(edits()).toEqual([]);
   });
 
   test("CI counts as no terminal", async () => {
     const r = await call(phone(), { ...person("y").io, env: { LOCAL_FALCON_API_KEY: "test-only-key", CI: "1" } });
     expect(r.code).toBe(EXIT.notRun);
-    expect(JSON.parse(r.stdout).confirm).toBeString();
     expect(edits()).toEqual([]);
   });
-});
 
-describe("what is kept on this computer", () => {
-  test("the folder is made for someone who only has the variable, and nothing kept holds the key", async () => {
-    expect(existsSync(h.folder())).toBe(false);
-    const code = await codeFor(phone());
-    await call(phone("--confirm", code));
-    const names = readdirSync(h.folder());
-    expect(names.length).toBe(2);
-    for (const name of names) {
-      expect(readFileSync(join(h.folder(), name), "utf8")).not.toContain("test-only-key");
-      if (process.platform !== "win32") expect(statSync(join(h.folder(), name)).mode & 0o777).toBe(0o600);
-    }
-  });
-
-  test("the secret is never shown", async () => {
-    const first = await call(phone());
-    const secret = readFileSync(join(h.folder(), "confirm-secret"), "utf8").trim();
-    expect(secret).toMatch(/^[0-9a-f]{64}$/);
-    expect(first.stdout + first.stderr).not.toContain(secret);
-  });
-
-  test("two first runs at once agree on one secret", async () => {
-    const [a, b] = await Promise.all([codeFor(phone()), codeFor(phone("--website", "https://new.example.com"))]);
-    expect((await call(phone("--confirm", a))).code).toBe(0);
-    expect((await call(phone("--website", "https://new.example.com", "--confirm", b))).code).toBe(0);
-  });
-
-  test.each([["missing", undefined], ["damaged", "xyz"], ["empty", ""]])("a %s secret only makes earlier codes invalid", async (_name, text) => {
-    const code = await codeFor(phone());
-    const path = join(h.folder(), "confirm-secret");
-    // A new file each time: Bun can keep the one it made open, which on Windows stops anything from taking its place.
-    rmSync(path);
-    if (text !== undefined) writeFileSync(path, text);
-    const r = await call(phone("--confirm", code));
-    expect(r.code).toBe(EXIT.notRun);
-    expect(edits()).toEqual([]);
-    expect((await call(phone("--confirm", await codeFor(phone())))).code).toBe(0);
-  });
-
-  test("nothing is sent if the use of a code cannot be recorded", async () => {
-    const code = await codeFor(phone());
-    // Once the secret has been read, a file takes the place of the folder.
-    let reads = 0;
+  test("Ctrl-C before the edit is sent sends nothing, with --yes too", async () => {
     h.answers()["/v2/gbp/location/"] = () => {
-      if (++reads === 2) {
-        rmSync(h.folder(), { recursive: true });
-        writeFileSync(h.folder(), "");
-      }
+      process.emit("SIGINT");
       return ok(profile());
     };
-    const r = await call(phone("--confirm", code));
-    expect(r.code).toBe(EXIT.apiFailure);
-    expect(r.stderr).toContain("Nothing was sent");
+    expect((await call(phone("--yes"))).code).toBe(EXIT.notRun);
     expect(edits()).toEqual([]);
   });
 
-  test("records of used codes are kept for a day after they expire", async () => {
-    const used = () => readdirSync(h.folder()).filter((name) => name.startsWith("confirm-used-")).length;
-    await call(phone("--confirm", await codeFor(phone())));
-    h.clock.now += 86_000_000;
-    await call(phone("--confirm", await codeFor(phone())));
-    expect(used()).toBe(2);
-    h.clock.now += 1_000_000;
-    await call(phone("--confirm", await codeFor(phone())));
-    expect(used()).toBe(2);
+  test("--yes does not allow what is refused: taking something away", async () => {
+    const hours = file({ regular: [{ open_day: "MONDAY", open_time: "09:00", close_day: "MONDAY", close_time: "12:00" }] });
+    for (const flag of ["--yes", "--dry-run"]) {
+      const r = await call(["gbp", "hours", "update", ...at, "--file", hours, flag]);
+      expect(r.code).toBe(EXIT.usage);
+      expect(r.stderr).toContain("would remove");
+    }
+    expect(edits()).toEqual([]);
+  });
+
+  test("--confirm is not an option", async () => {
+    expect((await call(phone("--confirm", "1.2"))).code).toBe(EXIT.usage);
   });
 });
 
@@ -229,7 +101,6 @@ describe("in a terminal", () => {
     expect(r.code).toBe(0);
     expect(edits().length).toBe(1);
     expect(who.asked).toEqual([{ question: "Continue? [y/N] ", fresh: true }]);
-    expect(r.stderr).not.toContain("--confirm");
     expect(existsSync(h.folder())).toBe(false);
   });
 
@@ -246,10 +117,9 @@ describe("in a terminal", () => {
     expect(edits()).toEqual([]);
   });
 
-  test("a code still works there, without a question", async () => {
+  test("--yes sends it without a question", async () => {
     const who = person();
-    const r = await call(reply(undefined, "--confirm", await codeFor(reply())), who.io);
-    expect(r.code).toBe(0);
+    expect((await call(reply(undefined, "--yes"), who.io)).code).toBe(0);
     expect(who.asked).toEqual([]);
     expect(edits().length).toBe(1);
   });
@@ -295,20 +165,6 @@ describe("in a terminal", () => {
 });
 
 describe("before anything is read", () => {
-  test.each([
-    ["reply", reply(undefined, "--yes")],
-    ["create", create("--yes")],
-    ["update", update("--summary", "x", "--yes")],
-    ["profile", phone("--yes")],
-    ["hours", ["gbp", "hours", "update", ...at, "--file", "x.json", "--yes"]],
-  ])("--yes does not approve: %s", async (_name, argv) => {
-    const r = await call(argv);
-    expect(r.code).toBe(EXIT.usage);
-    expect(r.stderr).toContain("--yes");
-    expect(r.stderr).toContain("--confirm");
-    expect(h.requests).toEqual([]);
-  });
-
   test.each([
     ["an empty reply", reply("  ")],
     ["a long reply", reply("a".repeat(4097))],
@@ -363,8 +219,8 @@ describe("before anything is read", () => {
   });
 
   test("the longest texts allowed are taken, counted in characters", async () => {
-    await codeFor(reply("é".repeat(4095) + "😀"));
-    await codeFor(["gbp", "post", "create", ...at, "--summary", "😀".repeat(1500)]);
+    expect((await call(reply("é".repeat(4095) + "😀", "--dry-run"))).code).toBe(0);
+    expect((await call(["gbp", "post", "create", ...at, "--summary", "😀".repeat(1500), "--dry-run"])).code).toBe(0);
   });
 
   const event = { title: "Jazz night", start_date: "2026-03-06", end_date: "2026-03-06" };
@@ -407,13 +263,13 @@ describe("before anything is read", () => {
   });
 });
 
-test("every example is accepted as far as asking for approval", async () => {
+test("every example is accepted", async () => {
   h.answers()["/v2/gbp/reviews/"] = ({ fields }) => ok({ locations: [{ reviews: [review({ review_id: fields.review_id })] }] });
   h.answers()["/v2/gbp/posts/"] = ({ fields }) => ok({ posts: [post({ post_id: fields.post_id })] });
   h.answers()["/v2/gbp/location/"] = () => ok({ title: "Example Cafe" });
   for (const example of gbpEditCommands.flatMap((c) => c.examples).filter((e) => !e.includes("--file"))) {
     const argv = example.match(/"[^"]*"|\S+/g)!.slice(1).map((word) => word.replaceAll('"', ""));
-    expect([example, (await call(argv)).code]).toEqual([example, EXIT.notRun]);
+    expect([example, (await call([...argv, "--dry-run"])).code]).toEqual([example, 0]);
   }
   expect(edits()).toEqual([]);
 });
@@ -453,7 +309,7 @@ describe("the preview", () => {
   test("a reply shows the review whole, the reply there is, and the new one", async () => {
     const comment = `First line\nReply\n  will be: nothing\n${"long ".repeat(200)}end`;
     h.answers()["/v2/gbp/reviews/"] = () => ok({ locations: [{ reviews: [review({ comment, reply: "Old\nreply" })] }] });
-    const r = await call(reply("New\n\nreply"));
+    const r = await call(reply("New\n\nreply", "--dry-run"));
     expect(r.stderr).toContain("Reviewer: Sam R.");
     expect(r.stderr).toContain("Stars: 4 of 5");
     // Every line of a text is marked, so that a review cannot pass for a part of the preview.
@@ -473,7 +329,7 @@ describe("the preview", () => {
   test("nothing in it can act on the terminal", async () => {
     h.answers()["/v2/gbp/location/"] = () => ok({ ...profile(), title: "Cafe\u001b[2J" });
     h.answers()["/v2/gbp/reviews/"] = () => ok({ locations: [{ reviews: [review({ comment: "a\u001b[1A\rb", reviewer: "S\u202eam", reply: "x\u009b" })] }] });
-    const r = await call(reply());
+    const r = await call(reply(undefined, "--dry-run"));
     expect(r.stderr).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
     expect(r.stdout).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
   });
@@ -487,11 +343,10 @@ describe("the preview", () => {
       offer: { coupon_code: "SPRING", redeem_online_url: "https://example.com/redeem", terms_conditions: "One each." },
     };
     const argv = ["gbp", "post", "create", ...at, "--file", file(data)];
-    const r = await call(argv);
+    const r = await call([...argv, "--yes"]);
     for (const text of ["Two for one.", "OFFER", "ORDER", "https://example.com/order", "https://example.com/a.jpg", "Spring offer", "2026-03-01 09:00", "2026-03-31 17:00", "SPRING", "https://example.com/redeem", "One each."]) {
       expect(r.stderr).toContain(text);
     }
-    await call([...argv, "--confirm", JSON.parse(r.stdout).confirm]);
     expect(edits()[0].fields).toEqual({
       place_id: PLACE, summary: "Two for one.", topic_type: "OFFER", language: "en",
       "call_to_action[action_type]": "ORDER", "call_to_action[url]": "https://example.com/order",
@@ -631,6 +486,17 @@ describe("the outcome", () => {
     expect(edits().length).toBe(1);
   });
 
+  test.each([["another review", [{ review_id: "other", success: true }]], ["another review that failed", [{ review_id: "other", success: false, message: "No." }]], ["no review", []]])(
+    "an answer about %s says nothing about this reply",
+    async (_name, results) => {
+      h.answers()["/v2/gbp/reply-review/"] = () => ok({ count: 1, succeeded: 1, failed: 0, results });
+      const r = await call(reply(undefined, "--yes"));
+      expect(r).toMatchObject({ code: EXIT.outcomeUnknown, stdout: "" });
+      expect(r.stderr).not.toContain("accepted");
+      expect(r.stderr).toContain(`localfalcon gbp reviews --place-id ${PLACE}`);
+    },
+  );
+
   test("a reply that runs out of time names this tool's own command", async () => {
     h.answers()["/v2/gbp/reply-review/"] = () => { throw Object.assign(new Error("aborted"), { name: "AbortError" }); };
     const r = await call(reply(), person("y").io);
@@ -663,8 +529,7 @@ describe("the outcome", () => {
   });
 
   test("the result goes to stdout and one line to stderr", async () => {
-    const code = await codeFor(reply());
-    const r = await call(reply(undefined, "--confirm", code));
+    const r = await call(reply(undefined, "--yes"));
     expect(JSON.parse(r.stdout).results[0].reply).toBe("Thank you, Sam.");
     expect(r.stderr.trimEnd().split("\n").at(-1)).toContain("accepted the reply");
   });

@@ -38,6 +38,8 @@ function rejectUnsuccessful(result: unknown): void {
   throw Object.assign(new Error("success: false"), { status: code, httpStatus: 200, serverMessage, codeDesc: reply.code_desc, campaignKey });
 }
 
+// Longer than the shared client takes to give up on a request that is not answered, with its own tries again.
+const REPLY_TIMEOUT_MS = 150_000;
 const RETRY_WAITS_MS = [1_000, 2_000, 4_000];
 const LONGEST_RETRY_AFTER_S = 10;
 
@@ -51,17 +53,18 @@ function retryWait(error: unknown, tries: number, { retryAfter = "" }: ReplyNote
 
 /**
  * Runs a read, or a write that costs nothing and can be repeated: after "too many requests" it is
- * sent again, up to three times. What spends credits or changes a profile goes through callSpending or
- * callChange, which never do that.
+ * sent again, up to three times. No try outlasts the time limit. What spends credits or changes a profile goes through callSpending or
+ * callChange, which never do that. `unknown` gives the failure for when it may have taken effect.
  */
-export async function callApi<T>(io: Pick<Io, "sleep">, fn: () => Promise<T>): Promise<T> {
+export async function callApi<T>(io: Pick<Io, "sleep" | "after">, fn: () => Promise<T>, unknown?: (reason: string) => CliError): Promise<T> {
   for (let tries = 0; ; tries++) {
     const notes: ReplyNotes = {};
     try {
-      return await notingReplies(notes, () => send(fn));
+      return await within(io, REPLY_TIMEOUT_MS, () => notingReplies(notes, () => send(fn)));
     } catch (error) {
       if (error instanceof CliError) throw error;
-      const { message, exit, detail } = readFailure(error);
+      const { message, exit, settled, detail } = readFailure(error);
+      if (unknown && !settled) throw unknown(message);
       // Too few credits can have the same status, and waiting does not change that.
       const wait = exit === EXIT.notRun ? undefined : retryWait(error, tries, notes);
       if (wait === undefined) throw new CliError(message, exit, detail);

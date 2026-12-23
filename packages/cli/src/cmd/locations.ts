@@ -74,7 +74,7 @@ async function runSearch(ctx: Ctx, interrupt: Interrupt): Promise<void> {
   const near = textOption(ctx, "near");
   maxCredits(ctx);
   const { key } = getApiKey(io);
-  await approve(ctx, { credits: 2, atMost: true, note: "New accounts may have free searches." }, "This search", interrupt);
+  await approve(ctx, key, { credits: 2, atMost: true, note: "New accounts may have free searches." }, "This search", interrupt);
   if (interrupt.pressed) nothingSent();
 
   const sending = ["The search", "localfalcon account"] as const;
@@ -111,7 +111,7 @@ const searchCommand: Command = {
     platform: { type: "string", help: "Where to search", choices: ["google", "apple"], default: "google" },
     ...approvalOptions,
   },
-  examples: ['localfalcon locations search "Example Cafe" --near "Boston, MA"'],
+  examples: ['localfalcon locations search "Example Cafe" --near "Boston, MA"', 'localfalcon locations search "Example Cafe" --near "Boston, MA" --max-credits 2'],
   credits: "up to 2; new accounts may have free searches",
   list: true,
   menu,

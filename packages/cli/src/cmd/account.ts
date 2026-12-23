@@ -8,7 +8,7 @@ import { emit } from "../output.js";
 export type Account = { email?: string; package?: string; credits: number };
 
 /** Reads the account a key belongs to, which also shows that the key works. */
-export async function getAccount(io: Pick<Io, "sleep">, key: string): Promise<Account> {
+export async function getAccount(io: Pick<Io, "sleep" | "after">, key: string): Promise<Account> {
   const reply = await callApi(io, () => fetchLocalFalconAccountInfo(key));
   const credits = reply?.data?.credits?.total_usable_credits;
   if (typeof credits !== "number") {
