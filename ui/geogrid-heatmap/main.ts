@@ -1,5 +1,6 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 import { marked } from "marked";
+import { gridPositions } from "./grid-layout";
 import { loadReportGrid, reportFromToolResult, reportModelData, isPermissionError, unavailableMessage, type RefreshBudget } from "./report-loader";
 
 // Google Maps API key — injected at build time by Vite, never in source
@@ -805,7 +806,7 @@ function allZeroCoords(points: DataPoint[]): boolean {
   });
 }
 
-function renderFallbackGrid(report: ScanReport, data: GridData) {
+function renderFallbackGrid(report: ScanReport, data: GridData, geographic = false) {
   var points = data.data_points || [];
   var gs = Number(report.grid_size) || Math.round(Math.sqrt(points.length));
   var isAI = isAIPlatform(report.platform);
@@ -821,8 +822,11 @@ function renderFallbackGrid(report: ScanReport, data: GridData) {
   grid.style.gridTemplateColumns = "repeat(" + gs + ", " + pinSize + "px)";
   grid.style.gridTemplateRows = "repeat(" + gs + ", " + pinSize + "px)";
 
+  var positions = geographic ? gridPositions(points, gs) : null;
+
   for (var i = 0; i < points.length; i++) {
     var point = points[i];
+    if (positions && !positions[i]) continue;
     var targetRank = getTargetRank(point, report);
 
     // Determine pin color, label, and title — SAME logic as map renderMap()
@@ -899,7 +903,23 @@ function renderFallbackGrid(report: ScanReport, data: GridData) {
       });
     })(point);
 
+    if (positions) {
+      pin.style.gridRow = String(positions[i]!.row);
+      pin.style.gridColumn = String(positions[i]!.column);
+    }
     grid.appendChild(pin);
+  }
+
+  // Scans with coordinates keep the square map area and its pin spacing.
+  if (geographic) {
+    grid.classList.add("geographic");
+    grid.style.gridTemplateColumns = "repeat(" + gs + ", 1fr)";
+    grid.style.gridTemplateRows = "repeat(" + gs + ", 1fr)";
+    var note = document.createElement("div");
+    note.className = "map-note";
+    note.textContent = "Street map not available in this app. North is up.";
+    mapContainerEl.replaceChildren(grid, note);
+    return;
   }
 
   // Replace the map container content with the fallback grid
@@ -921,9 +941,24 @@ function renderFallbackGrid(report: ScanReport, data: GridData) {
 
 // ── Map Rendering ────────────────────────────────────────────────────────────
 
+// Google Maps calls gm_authFailure only when it refuses the page's address, for
+// example in an app that embeds the widget as about:srcdoc. Show the pins alone.
+let mapRefused = false;
+(window as any).gm_authFailure = () => {
+  mapRefused = true;
+  if (!map || !scanReport || !gridData) return;
+  map = null;
+  renderFallbackGrid(scanReport, gridData, true);
+};
+
 async function renderMap(report: ScanReport, data: GridData, signal?: AbortSignal) {
-  await loadGoogleMaps();
+  if (!mapRefused) await loadGoogleMaps();
   if (signal?.aborted) return;
+  if (mapRefused) {
+    renderFallbackGrid(report, data, true);
+    addDistanceBanner(report);
+    return;
+  }
 
   const points = data.data_points || [];
 
@@ -1138,7 +1173,11 @@ async function renderMap(report: ScanReport, data: GridData, signal?: AbortSigna
     map.fitBounds(bounds);
   }
 
-  // "X.XX MILES BETWEEN MAP PINS" banner — matches production bottom bar
+  addDistanceBanner(report);
+}
+
+// "X.XX MILES BETWEEN MAP PINS" banner — matches production bottom bar
+function addDistanceBanner(report: ScanReport) {
   const mapWrapper = document.getElementById("map-wrapper");
   const gridSize = Number(report.grid_size) || 0;
   const radius = Number(report.radius) || 0;

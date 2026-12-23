@@ -161,6 +161,24 @@ html, body {
   transform: scale(1.15);
 }
 
+.fallback-grid.geographic {
+  box-sizing: border-box;
+  gap: 0;
+  padding: 28px 12px 40px;
+  justify-items: center;
+  align-items: center;
+}
+
+.map-note {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .fallback-caption {
   text-align: center;
   font-size: 11px;
