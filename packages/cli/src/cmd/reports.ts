@@ -244,7 +244,7 @@ export const reportCommands: Command[] = [
     summary: "List your reviews analysis reports",
     examples: ["localfalcon reviews-analysis list"],
     menu,
-    columns: ["key", "reviews_key", "name", "review_date", "frequency"],
+    columns: ["report_key", "reviews_key", "name", "review_date", "frequency"],
     text: ["name"],
     items: "reports",
     load: () => (key, size, token) =>

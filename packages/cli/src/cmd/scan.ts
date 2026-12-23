@@ -1,4 +1,4 @@
-import { fetchAllLocalFalconLocations, runLocalFalconScan } from "../../../../localfalcon.js";
+import { runLocalFalconScan } from "../../../../localfalcon.js";
 import { callApi } from "../api.js";
 import type { Command, Ctx, Io, Option } from "../commands.js";
 import { getApiKey } from "../config.js";
@@ -8,6 +8,7 @@ import { MAP_FIELDMASK } from "../fields.js";
 import { emit, safeText } from "../output.js";
 import { personPresent } from "../person.js";
 import { mapView, withoutGrid } from "../rankMap.js";
+import { searchSavedPlaces } from "../savedPlaces.js";
 import { neededCommand, suggestion } from "../shell.js";
 import { parseDuration, printAndFail, stillRunning, timeoutOption, waitForReports, withInterrupt, type Interrupt } from "../wait.js";
 import { coordinate, degrees } from "./locations.js";
@@ -82,7 +83,7 @@ async function savedCoordinates(io: Io, key: string, placeId: string, platform: 
   let other: Coordinates | undefined;
   let token: string | undefined;
   do {
-    const reply = await callApi(io, () => fetchAllLocalFalconLocations(key, placeId, undefined, PAGE_SIZE, token));
+    const reply = await callApi(io, () => searchSavedPlaces(key, { placeId }, PAGE_SIZE, token));
     const { items, next } = pageOf(dataOf(io, reply), "locations");
     for (const location of items) {
       const found = location?.place_id === placeId ? coordinatesOf(location) : undefined;

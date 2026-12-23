@@ -69,14 +69,15 @@ export const reportKey = (ctx: Ctx) => requireKey(oneArgument(ctx, "report key")
 
 /**
  * The data of a reply. Some shared functions return the API's wrapper and some have already
- * removed it. Warnings about requested fields go to stderr.
+ * removed it. Warnings about fields go to stderr when the user chose the fields. The summaries ask
+ * for fields that only some reports have, so without that a warning means nothing.
  */
-export function dataOf(io: Io, reply: unknown): any {
+export function dataOf(io: Io, reply: unknown, chosen = false): any {
   const wrapped = typeof reply === "object" && reply !== null && "data" in reply && ("success" in reply || "code" in reply);
   const data = wrapped ? unwrapWithWarnings(reply) : reply;
   if (typeof data !== "object" || data === null || !("_warnings" in data)) return data;
   const { _warnings, ...rest } = data as { _warnings: string[] };
-  for (const warning of _warnings) io.err(`${safeText(String(warning))}\n`);
+  if (chosen) for (const warning of _warnings) io.err(`${safeText(String(warning))}\n`);
   return rest;
 }
 
@@ -157,7 +158,7 @@ export function pick(item: unknown, names: string[]): object {
 
 export type ListSpec = Omit<Command, "options" | "list" | "run"> & {
   options?: Record<string, Option>;
-  /** What the table and CSV show. JSON keeps each item whole. */
+  /** What the table and CSV show. JSON keeps each item whole, unless `kept` says otherwise. */
   columns: string[];
   /** The columns of free text, which a table on a terminal may cut. */
   text?: string[];
@@ -165,6 +166,8 @@ export type ListSpec = Omit<Command, "options" | "list" | "run"> & {
   items: string | ((data: any) => Page);
   /** An item as the table and CSV show it, where that is not as it is. */
   shown?(item: any): object;
+  /** What JSON has of an item. */
+  kept?(ctx: Ctx, item: any): object;
   /** The page sizes the endpoint accepts. */
   pageSize?: { min?: number; max?: number };
   /** Checks the command line, and returns how to ask for one page. */
@@ -172,7 +175,7 @@ export type ListSpec = Omit<Command, "options" | "list" | "run"> & {
 };
 
 export function listCommand(spec: ListSpec): Command {
-  const { columns, text, items, shown = (item) => item, pageSize = {}, load, options = {}, ...command } = spec;
+  const { columns, text, items, shown = (item) => item, kept, pageSize = {}, load, options = {}, ...command } = spec;
   return {
     ...command,
     list: true,
@@ -193,7 +196,7 @@ export function listCommand(spec: ListSpec): Command {
         () => ctx.io.err("More results are available. Use --limit <n> or --all.\n"),
       );
       const rows = found.map(shown).map((item) => Object.fromEntries(columns.map((column) => [column, at(item, column)])));
-      await emit(ctx, found, { rows, columns, text });
+      await emit(ctx, kept ? found.map((item) => kept(ctx, item)) : found, { rows, columns, text });
     },
   };
 }
@@ -241,7 +244,7 @@ const hasNoField = (data: any) => Object.keys(data).length === 1 && Array.isArra
 /** Reads one thing. An empty reply is a failure. */
 export async function readOne(ctx: Ctx, fetch: (key: string) => Promise<unknown>): Promise<any> {
   const { key } = getApiKey(ctx.io);
-  const data = dataOf(ctx.io, await callApi(ctx.io, () => fetch(key)));
+  const data = dataOf(ctx.io, await callApi(ctx.io, () => fetch(key)), ctx.opts.fields !== undefined);
   if (isEmpty(data)) throw unreadable("a reply");
   if (hasNoField(data)) {
     const chosen = ctx.opts.fields as string | undefined;

@@ -47,14 +47,15 @@ const item = { report_key: KEY, place_id: PLACE, extra: "kept", location: { name
 
 // The shared client keeps only known fields of location groups and location reports.
 const narrowed: Record<string, object> = {
-  "locations groups --query north": { key: "g1", name: "North", type: "parent", location_count: 2, place_ids: [PLACE], date_created: "2026-01-01" },
+  "locations list --query cafe": { ...item, name: "Cafe" },
+  "locations groups --query north --place-ids": { key: "g1", name: "North", type: "parent", location_count: 2, place_ids: [PLACE], date_created: "2026-01-01" },
   "reports list --type location": { report_key: KEY, location: { name: "Cafe" }, keywords: ["pizza"], avg_arp: "2.00" },
 };
 
 /** Command line, endpoint, data returned, form fields that must be sent. */
 const LISTS: [string, string, (items: object[]) => object, Record<string, string>][] = [
   ["locations list --query cafe", "/v1/locations/", (locations) => ({ locations }), { query: "cafe", limit: "25" }],
-  ["locations groups --query north", "/v1/location-groups/", (groups) => ({ groups }), { query: "north", limit: "25" }],
+  ["locations groups --query north --place-ids", "/v1/location-groups/", (groups) => ({ groups }), { query: "north", limit: "25" }],
   ["campaigns list", "/v1/campaigns/", (reports) => ({ reports }), { limit: "25" }],
   ["reports list", "/v1/reports/", (reports) => ({ reports }), { limit: "25" }],
   ["reports list --type trend", "/v1/trend-reports/", (reports) => ({ reports }), { limit: "25" }],
@@ -344,6 +345,48 @@ describe("one report", () => {
     expect(json(r)).toEqual({ report_key: KEY, status: "processing" });
     expect(r.stderr).toContain("still processing");
     expect(r.stdout + r.stderr).not.toMatch(/_mcp|LocalFalcon/);
+  });
+
+  test("a location search leaves out what does not match, and ends there", async () => {
+    const other = { name: "Shoe Shop", address: "2 Main St", place_id: "ChIJother" };
+    answer = () => ({ body: { code: 200, success: true, data: { locations: [other], next_token: "p2" } } });
+    const none = await call(["locations", "list", "--query", "zzz"]);
+    expect(none).toMatchObject({ code: 0, stderr: "" });
+    expect(json(none)).toEqual([]);
+    expect(requests).toHaveLength(1);
+
+    const cafe = { name: "Joe's Cafe", address: "1 Main St", place_id: "ChIJabc-9_defGHI456jkl" };
+    for (const [query, sent] of [["joe's", "joe"], ["CAFE", "CAFE"], [cafe.place_id, "defGHI456jkl"]]) {
+      requests.length = 0;
+      answer = () => ({ body: { code: 200, success: true, data: { locations: [cafe, other], next_token: false } } });
+      expect(json(await call(["locations", "list", "--query", query]))).toEqual([cafe]);
+      expect(requests[0].fields.query).toBe(sent);
+    }
+  });
+
+  test("text the search cannot match is looked for on every page", async () => {
+    const cafe = { name: "カフェ", address: "1 Main St", place_id: "ChIJabc" };
+    const pages = [{ locations: [{ ...cafe, name: "Shoe Shop" }], next_token: "p2" }, { locations: [cafe], next_token: false }];
+    answer = () => ({ body: { code: 200, success: true, data: pages[requests.length - 1] } });
+    expect(json(await call(["locations", "list", "--query", "カフェ"]))).toEqual([cafe]);
+    expect(requests).toHaveLength(2);
+  });
+
+  test("the place IDs of a group are left out unless asked for", async () => {
+    returns({ groups: [{ key: "g1", name: "North", type: "parent", location_count: 1, place_ids: [PLACE], date_created: "2026-01-01" }] });
+    const r = await call(["locations", "groups"]);
+    expect(json(r)[0]).toMatchObject({ key: "g1", location_count: 1 });
+    expect(r.stdout).not.toContain("place_ids");
+  });
+
+  test("a reviews analysis table has the key to get it with", async () => {
+    returns({ reports: [{ report_key: KEY, reviews_key: "r1", name: "Weekly" }] });
+    expect((await call(["reviews-analysis", "list", "--format", "csv"])).stdout).toContain(KEY);
+  });
+
+  test("a summary field that a report does not have gives no warning", async () => {
+    answer = () => ({ body: { code: 200, success: true, data: { keyword: "pizza" }, field_mask_warnings: { exceptions: ["solv"] } } });
+    expect(await call(["reports", "get", KEY])).toMatchObject({ code: 0, stderr: "" });
   });
 
   test("field warnings go to stderr", async () => {

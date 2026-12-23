@@ -10,6 +10,7 @@ import type { Command, Ctx } from "../commands.js";
 import { getApiKey } from "../config.js";
 import { approvalOptions, approve, emitSent, maxCredits, nothingSent } from "../credits.js";
 import { emit } from "../output.js";
+import { searchSavedPlaces } from "../savedPlaces.js";
 import { withInterrupt, type Interrupt } from "../wait.js";
 import { listCommand, oneArgument, requirePlaceId, textOption, usage } from "./shared.js";
 
@@ -120,18 +121,25 @@ export const locationCommands: Command[] = [
     items: "locations",
     load(ctx) {
       const query = textOption(ctx, "query");
-      return (key, size, token) => fetchAllLocalFalconLocations(key, query, undefined, String(size), token);
+      if (query === undefined) return (key, size, token) => fetchAllLocalFalconLocations(key, undefined, undefined, String(size), token);
+      const find = /^ChIJ[\w-]{16,}$/.test(query.trim()) ? { placeId: query.trim() } : { text: query };
+      return (key, size, token) => searchSavedPlaces(key, find, String(size), token);
     },
   }),
   listCommand({
     path: ["locations", "groups"],
     summary: "List your location groups",
-    options: { query: { type: "string", help: "Match group name or key" } },
-    examples: ["localfalcon locations groups --query north"],
+    note: "A group can have thousands of locations, so their place IDs are left out unless --place-ids is given.",
+    options: {
+      query: { type: "string", help: "Match group name or key" },
+      "place-ids": { type: "boolean", help: "Include the place IDs of each group's locations, in JSON" },
+    },
+    examples: ["localfalcon locations groups --query north", "localfalcon locations groups --query north --place-ids"],
     menu,
     columns: ["name", "key", "type", "location_count"],
     text: ["name"],
     items: "groups",
+    kept: ({ opts }, { place_ids, ...group }) => (opts["place-ids"] ? { ...group, place_ids } : group),
     load(ctx) {
       const query = textOption(ctx, "query");
       return (key, size, token) => fetchLocalFalconLocationGroups(key, String(size), query, token);

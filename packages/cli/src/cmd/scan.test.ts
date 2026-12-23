@@ -309,6 +309,21 @@ describe("coordinates", () => {
     expect(at(sent(RUN)[0])).toEqual(["40.71", "-74"]);
   });
 
+  test("are searched for by a part of the place ID that the API can match", async () => {
+    const id = "ChIJabc-9_defGHI456jkl";
+    answers[LOCATIONS] = () => ok({ locations: [{ ...saved, place_id: id }], next_token: false });
+    expect((await call(["scan", "run", "--place-id", id, "--keyword", "pizza", "--grid", "3", "--radius", "1", "--yes"])).code).toBe(0);
+    expect(sent(LOCATIONS).map((r) => r.fields.query)).toEqual(["defGHI456jkl"]);
+    expect(sent(RUN)[0].fields.place_id).toBe(id);
+  });
+
+  test("of a place that is not saved are not looked for on every page", async () => {
+    answers[LOCATIONS] = () => ok({ locations: [{ ...saved, place_id: "ChIJother00000000" }], next_token: `p${sent(LOCATIONS).length}` });
+    expect((await call(scan("--yes"))).code).toBe(2);
+    expect(sent(LOCATIONS)).toHaveLength(1);
+    expect(sent(RUN)).toHaveLength(0);
+  });
+
   test.each([["google", "40.71"], ["gaio", "40.71"], ["apple", "50"]])("prefer the entry for %s", async (platform, lat) => {
     const apple = { ...saved, platform: "apple", lat: "50" };
     for (const locations of [[apple, saved], [saved, apple]]) {
@@ -344,7 +359,7 @@ describe("coordinates", () => {
   test("a failed or repeated lookup sends no scan", async () => {
     answers[LOCATIONS] = () => refused(500, "Broken.");
     expect((await call(scan("--yes"))).code).toBe(1);
-    answers[LOCATIONS] = () => ok({ locations: [], next_token: "same" });
+    answers[LOCATIONS] = () => ok({ locations: [{ ...saved, place_id: `${PLACE}7` }], next_token: "same" });
     expect((await call(scan("--yes"))).code).toBe(1);
     answers[LOCATIONS] = () => refused(401, "Invalid API key.");
     expect((await call(scan("--yes"))).code).toBe(3);
@@ -389,11 +404,11 @@ describe("scan run --wait", () => {
     expect(r.stderr).toContain(KEY);
   });
 
-  test("field warnings go to stderr, not into the report", async () => {
+  test("field warnings about the summary are left out", async () => {
     answers[REPORTS] = () => ({ body: { code: 200, success: true, data: report, field_mask_warnings: { exceptions: ["nope"] } } });
     const r = await call(scan("--yes", "--wait"));
     expect(json(r)).toEqual(report);
-    expect(r.stderr).toContain("nope");
+    expect(r.stderr).not.toContain("nope");
     expect(sent(RUN)).toHaveLength(1);
   });
 
