@@ -38,6 +38,13 @@ const locations: Picker = {
   none: "You have no saved locations.",
 };
 
+/** What the commands for a live profile can be used on. */
+const connected: Picker = {
+  ...locations,
+  argv: () => ["locations", "list", "--connected"],
+  none: "None of your saved locations is connected to a Google account.",
+};
+
 const campaigns: Picker = {
   argv: () => ["campaigns", "list"],
   choice: (row) => ({
@@ -100,6 +107,7 @@ const posts: Picker = {
 /** By the name of an argument or option. A command or group in front of the name makes an entry its own. */
 const PICKERS: Record<string, Picker | undefined> = {
   "place-id": locations,
+  "gbp place-id": connected,
   campaign: campaigns,
   "campaigns key": campaigns,
   "reports key": reports,

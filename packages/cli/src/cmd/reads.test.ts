@@ -347,6 +347,14 @@ describe("one report", () => {
     expect(r.stdout + r.stderr).not.toMatch(/_mcp|LocalFalcon/);
   });
 
+  test("only connected locations can be listed", async () => {
+    returns({ locations: [{ name: "Cafe", place_id: PLACE }] });
+    await call(["locations", "list", "--connected"]);
+    await call(["locations", "list", "--connected", "--query", "cafe"]);
+    await call(["locations", "list"]);
+    expect(requests.map((r) => r.fields.gbp_linked)).toEqual(["true", "true", undefined]);
+  });
+
   test("a location search leaves out what does not match, and ends there", async () => {
     const other = { name: "Shoe Shop", address: "2 Main St", place_id: "ChIJother" };
     answer = () => ({ body: { code: 200, success: true, data: { locations: [other], next_token: "p2" } } });
@@ -534,6 +542,17 @@ describe("other single reads", () => {
 describe("locations add", () => {
   beforeEach(() => {
     answer = () => ({ body: { code: 200, success: true, message: "Your location has been added", data: [] } });
+  });
+
+  test("a place that cannot be found is a failure, unless it is saved", async () => {
+    const saved = { name: "Cafe", place_id: PLACE };
+    for (const [locations, code] of [[[], 1], [[saved], 0]] as const) {
+      requests.length = 0;
+      answer = () => ({ body: { code: 200, success: true, message: "Business Location may already exist in your account or cannot be found.", data: requests.length > 1 ? { locations } : [] } });
+      const r = await call(["locations", "add", PLACE]);
+      expect(r.code).toBe(code);
+      expect(r.stdout + r.stderr).toContain(code ? "nothing was saved" : "already saved");
+    }
   });
 
   test("sends the platform and ID", async () => {

@@ -126,7 +126,7 @@ const isFinal = (error: unknown) => error instanceof CliError && (error.exit ===
  */
 export async function pollUntil<T>(
   io: Io,
-  o: { check(): Promise<T | undefined>; timeoutMs: number; intervalMs: number; maxIntervalMs: number },
+  o: { check(): Promise<T | undefined>; timeoutMs: number; intervalMs: number; maxIntervalMs: number; /** Whether to look again after the first interval, however long it has been. */ soon?(): boolean },
 ): Promise<T | undefined> {
   const end = io.now() + o.timeoutMs;
   let interval = o.intervalMs;
@@ -149,7 +149,7 @@ export async function pollUntil<T>(
       cancel();
     }
     if (last || stalled) return undefined;
-    await io.sleep(Math.max(0, Math.min(interval, end - io.now())));
+    await io.sleep(Math.max(0, Math.min(o.soon?.() ? o.intervalMs : interval, end - io.now())));
     interval = Math.min(interval * 1.5, o.maxIntervalMs);
   }
 }

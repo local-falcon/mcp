@@ -40,6 +40,13 @@ describe("profile update", () => {
     expect(edits()).toEqual([]);
   });
 
+  test("prints what was changed, not the whole profile", async () => {
+    const r = await options("--phone", "(814) 555-0199");
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ status: "accepted", business: { place_id: PLACE }, changes: [{ was: "(814) 555-0100", now: "(814) 555-0199" }] });
+    expect(Object.keys(JSON.parse(r.stdout))).toEqual(["status", "business", "changes"]);
+  });
+
   test("a field that is empty now", async () => {
     h.answers()["/v2/gbp/location/"] = () => ok({ ...profile(), profile: [], websiteUri: undefined });
     const r = await options("--description", "Coffee.", "--website", "https://example.com");

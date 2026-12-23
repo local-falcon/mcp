@@ -17,13 +17,14 @@ export async function searchSavedPlaces(
   find: { text: string } | { placeId: string },
   size: string,
   token?: string,
+  connected = false,
 ): Promise<any> {
   const exact = "placeId" in find;
   const asked = exact ? find.placeId : find.text.trim();
   const parts = searchable(asked);
   // A place ID with a dash or an underscore is only found by a part between them.
   const wanted = exact ? parts.sort((a, b) => b.length - a.length).slice(0, 1) : parts;
-  const reply: any = await fetchAllLocalFalconLocations(key, wanted.join(" ") || asked, undefined, size, token);
+  const reply: any = await fetchAllLocalFalconLocations(key, wanted.join(" ") || asked, undefined, size, token, connected);
   if (!Array.isArray(reply?.data?.locations)) return reply;
 
   const has = (location: any, part: string) =>

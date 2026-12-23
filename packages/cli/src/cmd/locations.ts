@@ -9,6 +9,7 @@ import { callApi, callSpending, outcomeUnknown } from "../api.js";
 import type { Command, Ctx } from "../commands.js";
 import { getApiKey } from "../config.js";
 import { approvalOptions, approve, emitSent, maxCredits, nothingSent } from "../credits.js";
+import { CliError, EXIT } from "../errors.js";
 import { emit } from "../output.js";
 import { searchSavedPlaces } from "../savedPlaces.js";
 import { withInterrupt, type Interrupt } from "../wait.js";
@@ -53,6 +54,14 @@ const addCommand: Command = {
     }
     const { key } = getApiKey(ctx.io);
     const reply = await callApi(ctx.io, () => saveLocalFalconBusinessLocationToAccount(key, platform, placeId, name, lat, lng));
+    // This reply is not a refusal, but it means that either the place is saved already or there is no such place.
+    if (/cannot be found/i.test(String(reply?.message))) {
+      const saved = await callApi(ctx.io, () => searchSavedPlaces(key, { placeId }, "100"));
+      if (!saved?.data?.locations?.length) {
+        throw new CliError("That place ID was not found, so nothing was saved. Find it with: localfalcon locations search", EXIT.apiFailure);
+      }
+      return emit(ctx, { place_id: placeId, platform, message: "This business is already saved in your account." });
+    }
     // The reply's message can say the location was already saved, so it is passed on.
     await emit(ctx, { place_id: placeId, platform, message: reply?.message });
   },
@@ -113,17 +122,21 @@ export const locationCommands: Command[] = [
   listCommand({
     path: ["locations", "list"],
     summary: "List your saved locations",
-    options: { query: { type: "string", help: "Match name, address, place ID or store code" } },
-    examples: ["localfalcon locations list --query cafe"],
+    options: {
+      query: { type: "string", help: "Match name, address, place ID or store code" },
+      connected: { type: "boolean", help: "Only locations connected to a Google account, which the gbp commands need" },
+    },
+    examples: ["localfalcon locations list --query cafe", "localfalcon locations list --connected"],
     menu,
     columns: ["name", "address", "place_id", "platform"],
     text: ["name", "address"],
     items: "locations",
     load(ctx) {
       const query = textOption(ctx, "query");
-      if (query === undefined) return (key, size, token) => fetchAllLocalFalconLocations(key, undefined, undefined, String(size), token);
+      const connected = ctx.opts.connected === true;
+      if (query === undefined) return (key, size, token) => fetchAllLocalFalconLocations(key, undefined, undefined, String(size), token, connected);
       const find = /^ChIJ[\w-]{16,}$/.test(query.trim()) ? { placeId: query.trim() } : { text: query };
-      return (key, size, token) => searchSavedPlaces(key, find, String(size), token);
+      return (key, size, token) => searchSavedPlaces(key, find, String(size), token, connected);
     },
   }),
   listCommand({

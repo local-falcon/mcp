@@ -36,6 +36,8 @@ type EditSpec = {
   send(key: string, values: any): Promise<unknown>;
   /** One line on what came of it, or a failure if it was not accepted. Undefined means that the answer does not say. */
   outcome(data: any): string | CliError | undefined;
+  /** Prints what was changed instead of the answer, which is the whole profile. */
+  brief?: boolean;
 };
 
 /** Refusals that say Google gave no clear answer, so it may have taken the edit. */
@@ -97,7 +99,9 @@ async function runEdit(ctx: Ctx, place: string, spec: EditSpec, interrupt: Inter
     return printAndFail(ctx, data, outcome);
   }
   io.wentThrough(spec.what);
-  await emitSent(ctx, interrupt, spec.what, data);
+  const { business, changes } = edit;
+  const result = spec.brief ? { status: "accepted", business, changes: changes.map(({ field, now, next }) => ({ field, was: now ?? null, now: next ?? null })) } : data;
+  await emitSent(ctx, interrupt, spec.what, result);
   io.err(`${safeText(outcome)}\n`);
 }
 
@@ -244,6 +248,7 @@ export const gbpEditCommands: Command[] = [
         plan: (location) => planProfile(given, location),
         send: (key, { updates }) => updateGbpLocation(key, place, { updates }),
         outcome: profileOutcome,
+        brief: true,
       };
     },
   }),
@@ -261,6 +266,7 @@ export const gbpEditCommands: Command[] = [
         plan: (location) => planHours(given, location),
         send: (key, { regular, special }) => updateGbpHours(key, place, { regular, special }),
         outcome: profileOutcome,
+        brief: true,
       };
     },
   }),

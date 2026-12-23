@@ -112,7 +112,7 @@ async function waitForRun(io: Io, apiKey: string, key: string, o: WaitOptions): 
         // The first check comes at once, which would be no second look at what has just been read.
         const pause = o.ended ? Math.min(BETWEEN_MS, o.timeoutMs) : 0;
         if (pause) await io.sleep(pause);
-        return pollUntil(io, { check, timeoutMs: o.timeoutMs - pause, intervalMs: BETWEEN_MS, maxIntervalMs: 60_000 });
+        return pollUntil(io, { check, timeoutMs: o.timeoutMs - pause, intervalMs: BETWEEN_MS, maxIntervalMs: 60_000, soon: () => ended > 0 });
       },
       () => undefined,
     );

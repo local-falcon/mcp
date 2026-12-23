@@ -75,6 +75,15 @@ test("a check that never answers is given up 5 seconds after the limit", async (
   expect(due).toEqual([65_000, 60_000]);
 });
 
+test("a second look comes soon, however long the first one took", async () => {
+  const { io } = testIo();
+  const times: number[] = [];
+  const check = async () => { times.push(io.now()); return times.length === 7 ? "done" : undefined; };
+  expect(await pollUntil(io, { check, timeoutMs: 600_000, intervalMs: 5_000, maxIntervalMs: 20_000, soon: () => times.length === 6 })).toBe("done");
+  const gaps = times.slice(1).map((at, i) => at - times[i]);
+  expect(gaps.slice(-2)).toEqual([20_000, 5_000]);
+});
+
 describe("withInterrupt", () => {
   test("remembers Ctrl-C between two steps, and starts nothing after it", async () => {
     const before = process.listenerCount("SIGINT");
