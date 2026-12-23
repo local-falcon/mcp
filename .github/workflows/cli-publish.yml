@@ -1,0 +1,77 @@
+name: Publish the CLI to npm
+
+# Publishes packages/cli as @local-falcon/cli when a tag "cli-v" + its version is pushed.
+# npm trusts this file and the environment "npm-cli" (trusted publishing), so there is no npm token.
+
+on:
+  push:
+    tags: ['cli-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  # Stops the release if the tag is not exactly "cli-v" + the version, or the commit is not on main.
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag matches the version
+        run: |
+          expected="cli-v$(jq -r .version packages/cli/package.json)"
+          if [ "$TAG" != "$expected" ]; then
+            echo "The tag is $TAG, but the version needs $expected." >&2
+            exit 1
+          fi
+        env:
+          TAG: ${{ github.ref_name }}
+
+      - name: Check the commit is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "The tagged commit is not on main." >&2
+            exit 1
+          fi
+
+  test:
+    needs: verify
+    uses: ./.github/workflows/cli-checks.yml
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: npm-cli
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Trusted publishing needs Node 22.14 and npm 11.5.1 or later. Node 24 comes with both.
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      # This job can publish, so no package runs a script while it is installed. The build step below
+      # still runs the code of the build tools, at the versions in the lockfile.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+        working-directory: packages/cli
+
+      - name: Publish to npm
+        run: npm publish --provenance --access public
+        working-directory: packages/cli

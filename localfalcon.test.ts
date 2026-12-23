@@ -416,6 +416,7 @@ describe("parseApiError", () => {
     const wrapper = JSON.stringify({ code: 404, message: "nope" });
     const err = parseApiError(200, wrapper);
     expect(err.message).toContain("Report not found");
+    expect(err.httpStatus).toBe(200);
   });
 });
 

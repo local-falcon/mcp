@@ -1,0 +1,66 @@
+name: CLI checks
+
+# The checks for packages/cli, which CI and the CLI's release workflow both run.
+# No secrets are used, and the tests reach no live API.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ['20', '24']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit -p packages/cli
+
+      - name: Build
+        run: npm run build
+        working-directory: packages/cli
+
+      - name: Try the built file
+        timeout-minutes: 2
+        working-directory: packages/cli
+        run: |
+          node dist/cli.js --help
+          test "$(node dist/cli.js --version)" = "$(node -p 'require("./package.json").version')"
+          # With its input piped it shows help and ends, instead of waiting for a key.
+          echo | node dist/cli.js
+          code=0
+          node dist/cli.js no-such-command || code=$?
+          test "$code" -eq 2
+
+      # The tests run on Bun, so the version of Node makes no difference to them.
+      - name: Setup Bun
+        if: matrix.node == '24'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Test
+        if: matrix.node == '24'
+        run: bun test packages/cli

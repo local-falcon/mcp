@@ -1,0 +1,35 @@
+{
+  "name": "@local-falcon/cli",
+  "version": "0.1.0",
+  "description": "Command-line tool for the Local Falcon API.",
+  "type": "module",
+  "bin": {
+    "localfalcon": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "vite build"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/THIRD-PARTY-NOTICES.txt",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/local-falcon/mcp",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/local-falcon/mcp/issues"
+  },
+  "homepage": "https://www.localfalcon.com",
+  "author": "Local Falcon <account@localfalcon.com> (https://www.localfalcon.com)",
+  "license": "MIT"
+}

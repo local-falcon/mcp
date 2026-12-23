@@ -33,9 +33,9 @@ To help us triage quickly, please include:
 
 ## Supported Versions
 
-Security fixes target the **latest published version of `@local-falcon/mcp` on
-npm**. Older versions are not maintained — please update before reporting an
-issue you've only reproduced on an older release.
+Security fixes target the **latest published versions of `@local-falcon/mcp`
+and `@local-falcon/cli` on npm**. Older versions are not maintained — please
+update before reporting an issue you've only reproduced on an older release.
 
 ## Out of Scope
 
@@ -46,6 +46,6 @@ issue you've only reproduced on an older release.
 - Self-XSS in widgets that depends on user-pasted content
 - Rate-limiting, abuse, or denial-of-service issues against the public Local
   Falcon API itself — those go through the platform's standard support channel,
-  not this MCP server's security policy
+  not this security policy
 
 Thank you for helping keep Local Falcon and its users safe.

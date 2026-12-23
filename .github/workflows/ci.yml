@@ -12,6 +12,9 @@ permissions:
   contents: read
 
 jobs:
+  cli:
+    uses: ./.github/workflows/cli-checks.yml
+
   check:
     runs-on: ubuntu-latest
     steps:

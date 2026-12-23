@@ -20,6 +20,7 @@ The Local Falcon MCP server: a TypeScript (strict, ES modules) Model Context Pro
 | `oauth/` | OAuth 2.1 with PKCE, redirect URI policy, refresh tokens |
 | `telemetry/` | Optional usage recorder (HTTP and SSE only) |
 | `ui/geogrid-heatmap/` | MCP Apps widget, built to one HTML file |
+| `packages/cli/` | The `localfalcon` command-line tool, published as `@local-falcon/cli`. It bundles `localfalcon.ts` |
 | `plugins/local-falcon/` | Claude plugin, and the only copy of the skills |
 | `chatgpt/`, `scripts/` | ChatGPT package manifest; build and version scripts |
 
@@ -86,6 +87,8 @@ Merging to `main` deploys the hosted server. A release is separate: it publishes
 3. Merge to `main`, then create a GitHub release on that commit, tagged `v<version>`.
 
 A published npm version cannot be replaced. If a release fails part-way, fix it in the next version and leave the tag alone. Do not rename `.github/workflows/npm-publish.yml` or its `publish` job: npm publishing is tied to them. The ChatGPT package has its own version in `chatgpt/plugin.json`.
+
+The command-line tool is released on its own: set the version in `packages/cli/package.json`, merge to `main`, then push the tag `cli-v<version>` on that commit. Do not make a GitHub release for that tag: releases are for the server.
 
 ## This repository is public
 

@@ -9,6 +9,7 @@ tsconfig.json
 .gitignore
 _spec/
 chatgpt/
+/packages/
 out/
 test.*
 scripts/

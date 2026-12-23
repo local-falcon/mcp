@@ -374,9 +374,13 @@ export function isTimeoutError(error: unknown): boolean {
 // isPermissionError match on that text.
 export type LocalFalconApiError = Error & {
   status: number;
+  /** The status of the HTTP reply, which a code in the body can differ from. */
+  httpStatus?: number;
   serverMessage?: string;
   codeDesc?: string;
   gbpLinkStatus?: string;
+  /** The campaign a failed create left behind, when the reply names one. */
+  campaignKey?: string;
   /** Set by unreadableReplyError: the body was not JSON. */
   unreadable?: true;
 };
@@ -411,10 +415,15 @@ export function parseApiError(status: number, errorBody: string | any): LocalFal
   // The API sends code_desc:false when it has no code, hence strings only.
   const codeDesc = nonEmptyString(parsed?.code_desc) ?? nonEmptyString(parsed?.error);
   const gbpLinkStatus = nonEmptyString(parsed?.gbp_link_status);
+  const campaignKey = nonEmptyString(parsed?.data?.campaign_key);
   // Status, server message and the API's own code ride along so a caller can
   // branch on what the API actually said without re-parsing the text.
   const withDetail = (error: Error): LocalFalconApiError =>
-    Object.assign(error, { status: effectiveStatus, serverMessage, codeDesc, gbpLinkStatus });
+    Object.defineProperties(
+      Object.assign(error, { status: effectiveStatus, serverMessage, codeDesc, gbpLinkStatus }),
+      // Not enumerable, so that a logged error does not show them.
+      { httpStatus: { value: status }, campaignKey: { value: campaignKey } }
+    );
 
   if (codeDesc === 'GBP_QUOTA_EXCEEDED') {
     return withDetail(new Error(
@@ -619,6 +628,14 @@ export function unreadableReplyError(status: number): LocalFalconApiError {
     : 'Local Falcon returned a reply that could not be read. Try again shortly.';
   return Object.assign(new Error(message), { status, unreadable: true as const });
 }
+
+/** For calls that can spend credits: `sendOnce` makes a single attempt, with no retry. */
+export interface SendOptions {
+  sendOnce?: boolean;
+}
+
+const sendWith = (options: SendOptions, fn: () => Promise<any>): Promise<any> =>
+  options.sendOnce ? fn() : withRetry(fn);
 
 /**
  * Helper function to safely parse JSON from API response
@@ -2321,7 +2338,8 @@ export async function createLocalFalconCampaign(
     emailRecipients?: string;
     emailSubject?: string;
     emailBody?: string;
-  }
+  },
+  options: SendOptions = {}
 ): Promise<any> {
   try {
     noteQueueWait(await rateLimiter.waitForAvailableSlot());
@@ -2345,7 +2363,7 @@ export async function createLocalFalconCampaign(
     if (params.emailSubject) form.append('email_subject', params.emailSubject);
     if (params.emailBody) form.append('email_body', params.emailBody);
 
-    const response = await withRetry(async () => {
+    const response = await sendWith(options, async () => {
       return await fetchWithTimeout(
         `${API_BASE_V2}/campaigns/create`,
         {
@@ -2564,7 +2582,8 @@ export async function resumeLocalFalconCampaign(
   apiKey: string,
   campaignKey: string,
   startDate?: string,
-  startTime?: string
+  startTime?: string,
+  options: SendOptions = {}
 ): Promise<any> {
   try {
     noteQueueWait(await rateLimiter.waitForAvailableSlot());
@@ -2573,7 +2592,7 @@ export async function resumeLocalFalconCampaign(
     if (startDate) form.append('start_date', startDate);
     if (startTime) form.append('start_time', startTime);
 
-    const response = await withRetry(async () => {
+    const response = await sendWith(options, async () => {
       return await fetchWithTimeout(
         `${API_BASE_V2}/campaigns/resume`,
         {
