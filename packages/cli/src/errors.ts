@@ -10,6 +10,18 @@ export const EXIT = {
   stillProcessing: 7,
 } as const;
 
+/** The same in words, for the help. */
+export const EXIT_HELP: Record<(typeof EXIT)[keyof typeof EXIT], string> = {
+  0: "It worked",
+  1: "It failed: Local Falcon refused the request or could not be reached",
+  2: "The command is not written correctly",
+  3: "Not signed in, or the API key was not accepted",
+  4: "Nothing was sent, or there are not enough credits. The message says which",
+  5: "It may have gone through. Check before running it again",
+  6: "Partly done, or done and the result could not be written. Read the message",
+  7: "Still processing. Wait for it, and do not run it again",
+};
+
 /** A failure with a message for the user and the exit code it ends with. */
 export class CliError extends Error {
   constructor(message: string, readonly exit: number, readonly detail?: object) {

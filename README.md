@@ -18,6 +18,8 @@
 
 [Local Falcon](https://www.localfalcon.com/) tracks how visible a business is across AI search platforms, Google Maps, and Apple Maps. This server gives MCP clients access to its scans, tracking and reports, and to connected Google Business Profiles.
 
+> **Working in a terminal?** `npx localfalcon --help` runs the [`localfalcon` command-line tool](packages/cli/README.md). It covers scans, campaigns, reports and Business Profiles for people, scripts and coding agents that can run shell commands. In a chat app or any other MCP client, connect to this server as described below. Both use the same Local Falcon account and credits.
+
 ---
 
 ## Features

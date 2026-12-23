@@ -1,7 +1,7 @@
 import type { Io } from "../commands.js";
-import type { Edit } from "../confirm.js";
 import { safeText } from "../output.js";
 import { cells, graphemes } from "../width.js";
+import type { Edit } from "./gbpState.js";
 
 const MARK = "  | ";
 

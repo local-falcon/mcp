@@ -1,7 +1,6 @@
 import type { Ctx, Option } from "../commands.js";
-import type { Change } from "../confirm.js";
 import { choiceValue, ELSEWHERE, linkValue, listValue, objectValue, phoneValue, readFields, textValue } from "./gbpInput.js";
-import { addressText, listIn, objectIn, textIn, type Planned } from "./gbpState.js";
+import { addressText, listIn, objectIn, textIn, type Change, type Planned } from "./gbpState.js";
 import { usage } from "./shared.js";
 
 const DESCRIPTION_MOST = 750;

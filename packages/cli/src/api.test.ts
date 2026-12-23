@@ -140,6 +140,24 @@ describe.each(rows)("%s", (name, answer, readExit, spendExit) => {
   });
 });
 
+describe("a reply that stops after its headers", () => {
+  let end = (_text: string) => {};
+  const stalled: Reply = () => ({ ok: true, status: 200, text: () => new Promise<string>((resolve) => { end = resolve; }) }) as ReturnType<Reply>;
+  const limits: number[] = [];
+  const short = { ...io, after: (ms: number, fn: () => void) => { limits.push(ms); const timer = noWaiting.timer(fn, 5); return () => clearTimeout(timer); } };
+
+  test("ends a read with a failure, and is not tried again", async () => {
+    reply = stalled;
+    const error = await failure(() => callApi(short, () => fetchLocalFalconAccountInfo(KEY)));
+    expect(error).toMatchObject({ exit: EXIT.apiFailure, message: "The request to Local Falcon timed out." });
+    // The shared client can take four tries of 30 seconds, and the waits between them.
+    expect(limits.at(-1)).toBeGreaterThanOrEqual(130_000);
+    expect(requests).toHaveLength(1);
+    end("{}");
+    await new Promise((resolve) => noWaiting.timer(resolve, 5));
+  });
+});
+
 describe("a 2xx reply that says it failed", () => {
   test.each([[undefined], [null], [""], ["  "], [false], [{}]])("with the message %p is an unknown outcome once sent", async (message) => {
     for (const code of [200, 400, 401]) {
@@ -169,7 +187,7 @@ describe("too many requests", () => {
   async function readWith(replies: Reply[], retryAfter?: string) {
     const waits: number[] = [];
     let n = 0;
-    const result = await callApi({ sleep: async (ms) => { waits.push(ms); } }, async () => {
+    const result = await callApi({ sleep: async (ms) => { waits.push(ms); }, after: () => () => {} }, async () => {
       reply = replies[Math.min(n++, replies.length - 1)];
       const headers = { get: (name: string) => (name === "retry-after" ? retryAfter ?? null : null) };
       endApiCall(undefined, { headers });

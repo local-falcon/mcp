@@ -5,13 +5,19 @@ import { inspect } from "node:util";
 // sending it twice asks for one attempt.
 // External I/O is replaced at the HTTP boundary: no test can reach the live API.
 const requests: string[] = [];
+const redirects: unknown[] = [];
+let failure: () => Error = () => new Error("network down");
 mock.module("node-fetch", () => ({
-  default: async (url: unknown) => {
+  default: async (url: unknown, init?: { redirect?: unknown }) => {
     requests.push(String(url));
-    throw new Error("network down");
+    redirects.push(init?.redirect);
+    throw failure();
   },
 }));
-const { createLocalFalconCampaign, parseApiError, resumeLocalFalconCampaign } = await import("./localfalcon");
+const {
+  createGbpPost, createLocalFalconCampaign, fetchLocalFalconAccountInfo, parseApiError, reactivateLocalFalconCampaign, replyToGbpReviews,
+  resumeLocalFalconCampaign, runLocalFalconCampaign, runLocalFalconScan, searchForLocalFalconBusinessLocation, submitLocalFalconFeedback,
+} = await import("./localfalcon");
 
 const params = {
   name: "Test", measurement: "mi" as const, gridSize: "3", radius: "1", frequency: "one-time" as const,
@@ -27,6 +33,8 @@ afterAll(() => {
 
 afterEach(() => {
   requests.length = 0;
+  redirects.length = 0;
+  failure = () => new Error("network down");
 });
 
 describe("sendOnce", () => {
@@ -45,6 +53,32 @@ describe("sendOnce", () => {
   test("without it, a network error is still retried", async () => {
     await expect(resumeLocalFalconCampaign("test-only", "abc")).rejects.toThrow("network down");
     expect(requests).toHaveLength(4);
+  });
+});
+
+// A 307 or 308 repeats the request at another address, which could charge or publish twice.
+describe("a redirect", () => {
+  const sentOnce: [string, () => Promise<unknown>][] = [
+    ["a scan", () => runLocalFalconScan("test-only", "place", "coffee", "1", "2", "3", "1", "mi", "google")],
+    ["a search", () => searchForLocalFalconBusinessLocation("test-only", "cafe", "google")],
+    ["a new campaign", () => createLocalFalconCampaign("test-only", params)],
+    ["a campaign run", () => runLocalFalconCampaign("test-only", "abc")],
+    ["resuming", () => resumeLocalFalconCampaign("test-only", "abc")],
+    ["reactivating", () => reactivateLocalFalconCampaign("test-only", "abc")],
+    ["feedback", () => submitLocalFalconFeedback("test-only", { type: "bug", message: "x" } as any)],
+    ["a post", () => createGbpPost("test-only", "place", { summary: "x" } as any)],
+  ];
+
+  test.each(sentOnce)("is not followed for %s, and nothing is sent again", async (_name, send) => {
+    failure = () => Object.assign(new Error("uri requested responds with a redirect, redirect mode is set to error"), { type: "no-redirect" });
+    await expect(send()).rejects.toThrow(/Check whether the request went through|the result is unknown/);
+    expect(redirects).toEqual(["error"]);
+  });
+
+  test("is still followed for reads and for edits that can be repeated", async () => {
+    await expect(fetchLocalFalconAccountInfo("test-only")).rejects.toThrow();
+    await expect(replyToGbpReviews("test-only", { placeId: "place", reviewId: "r", reply: "x" })).rejects.toThrow();
+    expect(new Set(redirects)).toEqual(new Set([undefined]));
   });
 });
 

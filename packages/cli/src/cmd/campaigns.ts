@@ -4,7 +4,7 @@ import {
   fetchLocalFalconCampaignReports,
   pauseLocalFalconCampaign,
 } from "../../../../localfalcon.js";
-import { callApi, outcomeUnknown } from "../api.js";
+import { callApi, outcomeUnknown, withReason } from "../api.js";
 import type { Command, Ctx } from "../commands.js";
 import { getApiKey } from "../config.js";
 import { approve, campaignCost, emitSent, highestCampaignCost, maxCredits, sendApproved } from "../credits.js";
@@ -81,6 +81,7 @@ async function createCampaign(ctx: Ctx, interrupt: Interrupt): Promise<void> {
   ];
   await approve(
     ctx,
+    apiKey,
     {
       ...cost,
       note: notes.filter(Boolean).join("\n"),
@@ -133,8 +134,8 @@ async function createCampaign(ctx: Ctx, interrupt: Interrupt): Promise<void> {
   if (unsure.length) {
     const highest = highestCampaignCost(input, unsure);
     Object.assign(result, { scans_per_run: highest.scans, credits_per_run: highest.credits, approximate: true });
-    if (highest.credits! > cost.credits!) {
-      const over = limit !== undefined && highest.credits! > limit ? ` That is above --max-credits ${limit}.` : "";
+    if (highest.credits > cost.credits) {
+      const over = limit !== undefined && highest.credits > limit ? ` That is above --max-credits ${limit}.` : "";
       problems.push(
         `Each run can use up to about ${highest.credits} credits, not the ${cost.credits} that was shown.${over} ` +
           `To stop it from running: ${neededCommand("campaigns pause", "the campaign key", [key])}`,
@@ -208,11 +209,13 @@ export const campaignCommands: Command[] = [
     async run(ctx) {
       const campaign = campaignKey(ctx);
       const { key } = getApiKey(ctx.io);
+      const unknown = (reason: string) =>
+        new CliError(withReason(`The campaign may or may not be paused. See its status with "${CHECK_LIST}". Pausing it again is safe and free.`, reason), EXIT.outcomeUnknown);
       try {
-        await callApi(ctx.io, () => pauseLocalFalconCampaign(key, campaign));
+        await callApi(ctx.io, () => pauseLocalFalconCampaign(key, campaign), unknown);
       } catch (error) {
-        // The refusal for a campaign that is paused already, but not one that says it cannot be.
-        const paused = error instanceof CliError && error.exit === EXIT.apiFailure && /\bpaused\b/i.test(error.message) && !/\b(not|cannot|can't)\b/i.test(error.message);
+        // The API spells it both ways.
+        const paused = error instanceof CliError && error.exit === EXIT.apiFailure && /\bis alr?eady paused\b/i.test(error.message);
         if (!paused) throw error;
         ctx.io.err("The campaign was already paused.\n");
       }

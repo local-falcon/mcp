@@ -124,7 +124,7 @@ async function runScan(ctx: Ctx, interrupt: Interrupt): Promise<void> {
   const { key } = getApiKey(io);
   const center = o.center ?? (await interrupt.race(() => savedCoordinates(io, key, placeId, o.platform), nothingSent));
   const cost = scanCost(o.grid, o.ai);
-  await approve(ctx, cost, "This scan", interrupt);
+  await approve(ctx, key, cost, "This scan", interrupt);
 
   // The only place a scan is sent. From here on, no failure may read as "nothing happened".
   const what = "The scan";

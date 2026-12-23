@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import type { Command, Option } from "./commands.js";
-import { CliError, EXIT } from "./errors.js";
+import { CliError, EXIT, EXIT_HELP } from "./errors.js";
 
 export const globalOptions: Record<string, Option> = {
   help: { type: "boolean", short: "h", help: "Show help" },
@@ -100,7 +100,14 @@ export function helpText(path: string[], table: Command[]): string {
   }
 
   sections.push(`Global options:\n${optionLines(globalOptions)}`);
+  sections.push(`Exit codes:\n${columns(Object.entries(EXIT_HELP))}`);
   if (command) sections.push(`Examples:\n${command.examples.map((example) => `  ${example}`).join("\n")}`);
-  else if (table.length) sections.push('Run "localfalcon <command> --help" for one command.');
+  else if (table.length) {
+    sections.push(
+      "Without a terminal nothing is asked. What uses credits needs --max-credits <n>, and a change to a Business Profile needs --yes.\n" +
+        "Results are then JSON.",
+      'Run "localfalcon <command> --help" for one command.',
+    );
+  }
   return `${sections.join("\n\n")}\n`;
 }

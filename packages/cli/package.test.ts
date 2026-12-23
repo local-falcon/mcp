@@ -41,6 +41,15 @@ beforeAll(() => {
 afterAll(() => rmSync(copy, { recursive: true, force: true }));
 
 describe("the package", () => {
+  test("says where it comes from in the form npm compares with the repository, and has one command", () => {
+    expect(pkg).toMatchObject({
+      name: "localfalcon",
+      repository: { type: "git", url: "git+https://github.com/local-falcon/mcp.git", directory: "packages/cli" },
+      publishConfig: { access: "public" },
+    });
+    expect(pkg.bin).toEqual({ localfalcon: "dist/cli.js" });
+  });
+
   test("holds only the bundle, the licences of what is in it, the README, its own licence and package.json", () => {
     expect(packed(copy)).toEqual(["LICENSE", "README.md", `dist/${NOTICES_FILE}`, "dist/cli.js", "package.json"]);
     expect(pkg.files).toContain(`dist/${NOTICES_FILE}`);
@@ -168,6 +177,34 @@ describe("the bundle", () => {
     expect(performance.now() - started).toBeLessThan(6_000);
   }, 30_000);
 
+  test("ends once its work is done, even if a request it gave up on is still open", () => {
+    // Answers everything but the balance, which stops after its headers. Long waits are cut short.
+    const preload = join(copy, "stalled.mjs");
+    writeFileSync(preload, `
+      import http from "node:http";
+      import https from "node:https";
+      import { once } from "node:events";
+      import { syncBuiltinESMExports } from "node:module";
+      const wait = globalThis.setTimeout;
+      globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 200), ...rest);
+      const server = http.createServer((request, response) => {
+        if (request.url.startsWith("/v2/account")) return response.writeHead(200).write('{"code":200,');
+        response.end('{"code":200,"success":true,"data":{"report_key":"k1","status":"pending"}}');
+      }).listen(0, "127.0.0.1").unref();
+      await once(server, "listening");
+      https.request = (_url, { agent, ...options }) => http.request({ ...options, protocol: "http:", host: "127.0.0.1", hostname: "127.0.0.1", port: server.address().port });
+      syncBuiltinESMExports();
+    `);
+    const argv = ["scan", "run", "--place-id", "ChIJexample123abc456", "--keyword", "pizza", "--grid", "3", "--radius", "1", "--lat", "1", "--lng", "2", "--max-credits", "9"];
+    const r = spawnSync("node", ["--import", pathToFileURL(preload).href, join(copy, "dist/cli.js"), ...argv], {
+      input: "", encoding: "utf8", timeout: 15_000,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: join(copy, "home"), USERPROFILE: join(copy, "home"), LOCAL_FALCON_API_KEY: "test-only-key" },
+    });
+    expect(r).toMatchObject({ status: 0, signal: null });
+    expect(r.stderr).toContain("Your balance could not be read.");
+    expect(JSON.parse(r.stdout).report_key).toBe("k1");
+  }, 20_000);
+
   test("leaves out the usage recorder, and never signs other apps out", () => {
     expect(bundle).not.toContain("telemetry/writer");
     expect(bundle).not.toContain("/oauth/revoke");
@@ -199,7 +236,7 @@ function words(line: string): string[] {
 function commandsIn(markdown: string): string[] {
   const blocks = [...markdown.matchAll(/^```\w*\n([\s\S]*?)^```$/gm)].flatMap((match) => match[1].split("\n"));
   const inline = [...markdown.replace(/^```[\s\S]*?^```$/gm, "").matchAll(/`([^`\n]+)`/g)].map((match) => match[1]);
-  return [...blocks, ...inline].map((line) => line.trim().replace(/^npx @local-falcon\/cli\b/, "localfalcon")).filter((line) => /^localfalcon\b/.test(line));
+  return [...blocks, ...inline].map((line) => line.trim().replace(/^npx localfalcon\b/, "localfalcon")).filter((line) => /^localfalcon\b/.test(line));
 }
 
 /** Runs a command as in a terminal, with no connection, and returns what is wrong with how it is written. */
@@ -245,5 +282,9 @@ describe("the README", () => {
   test("lists every exit code", () => {
     const listed = [...read("packages/cli/README.md").matchAll(/^\| (\d+) \|/gm)].map((match) => Number(match[1]));
     expect(listed).toEqual(Object.values(EXIT));
+    for (const path of [[], ["scan", "run"], ["gbp"]]) {
+      const help = helpText(path).split("Exit codes:\n")[1];
+      expect([...help.matchAll(/^  (\d)  \S/gm)].map((match) => Number(match[1]))).toEqual(Object.values(EXIT));
+    }
   });
 });

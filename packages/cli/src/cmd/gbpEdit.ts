@@ -2,10 +2,10 @@ import { createGbpPost, replyToGbpReviews, updateGbpHours, updateGbpLocation, up
 import { callChange, UNCONFIRMED, withReason } from "../api.js";
 import type { Command, Ctx, Option } from "../commands.js";
 import { getApiKey } from "../config.js";
-import { checkCode, confirmEdit, stable, type Edit } from "../confirm.js";
-import { emitSent, lateReply, nothingSent } from "../credits.js";
+import { confirm, emitSent, lateReply, nothingSent } from "../credits.js";
 import { CliError, EXIT } from "../errors.js";
 import { emit, safeText } from "../output.js";
+import { personPresent } from "../person.js";
 import { neededCommand } from "../shell.js";
 import { printAndFail, withInterrupt, type Interrupt } from "../wait.js";
 import { menu } from "./gbp.js";
@@ -14,7 +14,7 @@ import { textValue } from "./gbpInput.js";
 import { createOptions, planNewPost, planPostChanges, readNewPost, readPostChanges, updateOptions } from "./gbpPosts.js";
 import { showEdit } from "./gbpPreview.js";
 import { planProfile, profileOptions, readProfileChanges } from "./gbpProfile.js";
-import { addressText, readLocation, readPost, readReview, textIn, type Planned } from "./gbpState.js";
+import { addressText, readLocation, readPost, readReview, stable, textIn, type Edit, type Planned } from "./gbpState.js";
 import { dataOf, oneArgument, requirePlaceId, usage } from "./shared.js";
 
 const REPLY_MOST = 4096;
@@ -49,11 +49,13 @@ const unwrapped = (error: any): never => {
   throw error?.status === undefined && error?.cause ? error.cause : error;
 };
 
-/** Shows an edit, gets it approved, checks that nothing has changed meanwhile, and sends it. */
+/**
+ * Shows an edit and sends it: with --yes right away, and otherwise once a person at the terminal has
+ * said yes and nothing has changed meanwhile. With --dry-run it is only shown.
+ */
 async function runEdit(ctx: Ctx, place: string, spec: EditSpec, interrupt: Interrupt): Promise<void> {
   const { io, opts } = ctx;
   const { key } = getApiKey(io);
-  if (opts.confirm !== undefined) checkCode(io, opts.confirm as string);
 
   const look = () => interrupt.race(async () => {
     const location = await readLocation(io, key, place);
@@ -73,16 +75,24 @@ async function runEdit(ctx: Ctx, place: string, spec: EditSpec, interrupt: Inter
   if (removed.length) {
     throw usage("Nothing was sent, because this would remove what is listed above. Add that to the new values to keep it. To remove it, use Google or the Local Falcon web app.");
   }
-  const useApproval = await confirmEdit(ctx, key, edit, interrupt);
+  if (opts["dry-run"]) {
+    await emit(ctx, { status: "dry_run", action: edit.action, business: edit.business, changes: edit.changes.map(({ field, now, next }) => ({ field, now, will_be: next })) });
+    io.err("Nothing was sent. To send it, use --yes in place of --dry-run.\n");
+    return;
+  }
+  if (!opts.yes) {
+    if (!personPresent(io)) throw new CliError("Without a terminal, add --yes to send this. Nothing was sent.", EXIT.notRun);
+    if (!(await confirm(ctx, interrupt))) throw new CliError("Not approved. Nothing was sent.", EXIT.notRun);
 
-  const changed = () => new CliError("What is on Google has changed since this was shown. Nothing was sent. Run the command again to see it as it is now.", EXIT.notRun);
-  const again = await look().catch((error) => {
-    // It was accepted a moment ago, so only what is on Google can be why it is refused now.
-    throw error instanceof CliError && error.exit === EXIT.usage ? changed() : error;
-  });
-  if (stable(again.edit) !== stable(edit) || again.removed.length) throw changed();
+    // The question can stay open for a long time, so what it was about is read again.
+    const changed = () => new CliError("What is on Google has changed since this was shown. Nothing was sent. Run the command again to see it as it is now.", EXIT.notRun);
+    const again = await look().catch((error) => {
+      // It was accepted a moment ago, so only what is on Google can be why it is refused now.
+      throw error instanceof CliError && error.exit === EXIT.usage ? changed() : error;
+    });
+    if (stable(again.edit) !== stable(edit) || again.removed.length) throw changed();
+  }
   if (interrupt.pressed) nothingSent();
-  useApproval();
 
   // From here on, no failure may read as "nothing happened" unless the edit was refused.
   const check = neededCommand(`gbp ${spec.check}`, "the same place ID", ["--place-id", place]);
@@ -119,10 +129,10 @@ function postOutcome(done: string) {
 const profileOutcome = (data: any) =>
   data && typeof data === "object" && !Array.isArray(data) && !("success" in data) ? "Google accepted the change. It can take a while to show, and Google may review it first." : undefined;
 
-/** The answer to a reply can be a success and hold a refusal. */
+/** The answer to a reply can be a success and hold a refusal. One about another review says nothing about this one. */
 function replyOutcome(id: string) {
   return (data: any): string | CliError | undefined => {
-    const result = Array.isArray(data?.results) ? data.results.find((entry: any) => entry?.review_id === id) ?? data.results[0] : undefined;
+    const result = Array.isArray(data?.results) ? data.results.find((entry: any) => entry?.review_id === id) : undefined;
     if (!result) return undefined;
     if (result.success === true && !(Number(data.failed) > 0)) return "Google accepted the reply. It can take a while to show, and Google may review it first.";
     const reason = typeof result.message === "string" && result.message.trim() ? result.message.trim() : "Google did not accept it.";
@@ -132,8 +142,8 @@ function replyOutcome(id: string) {
 }
 
 const editOptions: Record<string, Option> = {
-  confirm: { type: "string", help: "Send a change that has been shown and approved, with the code that was given for it. Works once, within 10 minutes" },
-  yes: { type: "boolean", help: "Not accepted: a change to a public profile is shown and approved each time" },
+  yes: { type: "boolean", help: "Send it without asking. Needed without a terminal" },
+  "dry-run": { type: "boolean", help: "Show what would change, and send nothing" },
 };
 
 function editCommand(spec: Omit<Command, "menu" | "run"> & { read(ctx: Ctx, place: string): EditSpec | Promise<EditSpec> }): Command {
@@ -143,7 +153,6 @@ function editCommand(spec: Omit<Command, "menu" | "run"> & { read(ctx: Ctx, plac
     menu,
     options: { "place-id": { type: "string", help: "A location connected to your Google account", required: true }, ...options, ...editOptions },
     run: (ctx) => withInterrupt(async (interrupt) => {
-      if (ctx.opts.yes) throw usage("--yes does not approve a change to a public profile. Run the command without it to see the change. A person at a terminal is then asked; anyone else gets a code to repeat the command with, as --confirm <code>.");
       const place = requirePlaceId(ctx.opts["place-id"] as string);
       if (place.includes(",")) throw usage("Only one place ID at a time is supported.");
       await runEdit(ctx, place, await read(ctx, place), interrupt);
@@ -166,7 +175,7 @@ export const gbpEditCommands: Command[] = [
     summary: "Reply to a Google review, or change the reply",
     args: "<review-id>",
     options: { text: { type: "string", help: `The reply, up to ${REPLY_MOST} characters`, required: true } },
-    examples: [`localfalcon gbp reply AbFvOqExample ${example} --text "Thank you for the kind words."`],
+    examples: [`localfalcon gbp reply AbFvOqExample ${example} --text "Thank you for the kind words." --yes`],
     read(ctx, place) {
       const id = idArgument(ctx, "review ID");
       const text = textValue(ctx.opts.text, "--text", REPLY_MOST);

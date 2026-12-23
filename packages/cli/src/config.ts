@@ -53,7 +53,7 @@ export function getApiKey(io: Io): { key: string; from: "environment" | "file" }
 }
 
 /** The folder for what this tool keeps, which only the user can read. It is created if it is not there. */
-export function privateFolder(io: Io): string {
+function privateFolder(io: Io): string {
   const folder = join(configPath(io), "..");
   // The modes have no effect on Windows, where the user's profile folder decides who can read them.
   mkdirSync(folder, { recursive: true, mode: 0o700 });

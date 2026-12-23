@@ -70,6 +70,24 @@ describe("/oauth/authorize forwards source_app to Local Falcon", () => {
   });
 });
 
+test("/oauth/callback delivers the authorization code without logging it", async () => {
+  const location = await authorize("https://claude.ai/api/mcp/auth_callback", "st-log");
+  const lines: string[] = [];
+  const real = { log: console.log, error: console.error };
+  console.log = console.error = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+  let page: string;
+  try {
+    const res = await fetch(`${base}/oauth/callback?code=one-time-code&state=${location.searchParams.get("state")}`);
+    expect(res.status).toBe(200);
+    page = await res.text();
+  } finally {
+    Object.assign(console, real);
+  }
+  expect(page).toContain("one-time-code");
+  expect(lines.join("\n")).toContain("will redirect to: https://claude.ai");
+  expect(lines.join("\n")).not.toContain("one-time-code");
+});
+
 describe("/oauth/token sends source_app to Local Falcon", () => {
   test("ChatGPT token exchange", async () => {
     const realFetch = globalThis.fetch;

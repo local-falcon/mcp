@@ -1,7 +1,7 @@
 {
-  "name": "@local-falcon/cli",
+  "name": "localfalcon",
   "version": "0.1.0",
-  "description": "Command-line tool for the Local Falcon API.",
+  "description": "Command-line tool for Local Falcon: rank scans, campaigns, reports and Google Business Profiles.",
   "type": "module",
   "bin": {
     "localfalcon": "dist/cli.js"
@@ -23,7 +23,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/local-falcon/mcp",
+    "url": "git+https://github.com/local-falcon/mcp.git",
     "directory": "packages/cli"
   },
   "bugs": {
