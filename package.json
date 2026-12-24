@@ -64,7 +64,7 @@
     "node-fetch": "^3.3.2",
     "postgres": "4.2.0",
     "uuid": "^11.1.1",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.18",
