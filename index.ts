@@ -24,6 +24,7 @@ import {
   resolveBaseUrl,
   hasCanonicalBaseUrl,
 } from "./oauth/index.js";
+import { HUBSPOT_INSTALL_PATH, setupHubSpotInstall } from "./hubspotInstall.js";
 import { isTransientError } from "./oauth/provider.js";
 import { fetchLocalFalconAccountInfo } from "./localfalcon.js";
 import {
@@ -721,6 +722,7 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
   app.use("/oauth/token", authRateLimiter);
   app.use("/register", authRateLimiter);
   app.use("/oauth/revoke", authRateLimiter);
+  app.use(HUBSPOT_INSTALL_PATH, authRateLimiter);
 
   // OpenAI domain verification token
   app.get("/.well-known/openai-apps-challenge", (_req: Request, res: Response): void => {
@@ -956,6 +958,7 @@ const createBaseApp = (sessionManager: SessionManager): Application => {
 
   // Setup OAuth 2.1 routes
   setupOAuthRoutes(app);
+  setupHubSpotInstall(app);
 
   return app;
 };
