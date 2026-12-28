@@ -50,6 +50,35 @@ describe("checkRedirectUri — allowed", () => {
   });
 });
 
+describe("checkRedirectUri — desktop app addresses", () => {
+  const cursor = "cursor://anysphere.cursor-mcp/oauth/callback";
+
+  test("Cursor's address is allowed", () => {
+    expect(checkRedirectUri(cursor)).toEqual({ allowed: true, reason: "trusted-app" });
+  });
+
+  test("no other app address is", () => {
+    for (const uri of [
+      "cursor://anysphere.cursor-mcp/oauth/other",
+      "cursor://evil.test/oauth/callback",
+      "claude://claude.ai/mcp-auth-callback/sdk",
+      "vscode://anysphere.cursor-mcp/oauth/callback",
+      `${cursor}/`,
+      `${cursor}?next=https://evil.test`,
+    ]) {
+      expect(checkRedirectUri(uri).reason).toStartWith("disallowed-scheme:");
+    }
+    expect(checkRedirectUri(`${cursor}#x`).reason).toBe("fragment-not-allowed");
+    expect(checkRedirectUri("cursor://user@anysphere.cursor-mcp/oauth/callback").reason).toBe("userinfo-not-allowed");
+  });
+
+  test("the environment settings cannot add another app address", () => {
+    process.env.ADDITIONAL_TRUSTED_REDIRECT_URIS = "other-app://callback/oauth";
+    resetTrustedDomainCache();
+    expect(checkRedirectUri("other-app://callback/oauth").allowed).toBe(false);
+  });
+});
+
 describe("checkRedirectUri — denied", () => {
   test("hosts that merely resemble a trusted domain", () => {
     // Boundary matching must require a literal "." before the trusted domain,
@@ -253,6 +282,14 @@ describe("POST /register redirect_uri policy", () => {
   test("legitimate single-callback registrations are accepted", () => {
     expect(classify(["https://chatgpt.com/cb"])).toBe("accept");
     expect(classify(["http://127.0.0.1:33418/cb"])).toBe("accept");
+  });
+
+  test("Cursor's three addresses in one registration are accepted", () => {
+    expect(classify([
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+      "https://www.cursor.com/agents/mcp/oauth/callback",
+      "http://localhost:8787/callback",
+    ])).toBe("accept");
   });
 
   test("a mix containing a usable callback is accepted", () => {

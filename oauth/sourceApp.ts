@@ -49,6 +49,8 @@ const EXTRA_HOSTS: Array<{ app: SourceApp; hosts: string[] }> = [
   // Gemini Enterprise (Vertex AI Search). Not the consumer gemini.google.com.
   { app: "gemini_enterprise", hosts: ["vertexaisearch.cloud.google.com"] },
   { app: "grok", hosts: ["x.ai", "grok.com"] },
+  // Cursor's desktop app address, cursor://anysphere.cursor-mcp/oauth/callback
+  { app: "cursor", hosts: ["anysphere.cursor-mcp"] },
   // Microsoft 365 Copilot redirects through Teams.
   { app: "copilot", hosts: ["copilotstudio.microsoft.com", "teams.microsoft.com"] },
   { app: "stackmint", hosts: ["stackmint.ai"] },
