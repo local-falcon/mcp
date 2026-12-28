@@ -14,6 +14,7 @@ The Local Falcon MCP server: a TypeScript (strict, ES modules) Model Context Pro
 | `requestSource.ts` | Identifies the calling client for `request_source` |
 | `gbpConfirmation.ts` | User approval before destructive Google Business Profile writes |
 | `gbpResults.ts`, `googleConnect.ts`, `starterCampaign.ts`, `accountSetup.ts`, `aiVisibilityNudge.ts` | Extra response data on some tools |
+| `hubspotInstall.ts` | Finishes installs of the HubSpot app; stores nothing |
 | `starterPrompts.ts` | MCP prompts |
 | `feedbackScreenshots.ts` | Validates screenshots attached to feedback |
 | `eventStore.ts`, `memoryLimit.ts` | Bounded resumability buffer; memory reporting |
