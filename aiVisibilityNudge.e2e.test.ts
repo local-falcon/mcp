@@ -168,8 +168,8 @@ describe("the scan suggestion", () => {
 
   test("asks how often, names no interval as the right one, and says nothing about prices", () => {
     for (const { note } of Object.values(SCAN_SUGGESTIONS)) {
-      expect(note).toContain("Ask how often they want it: daily, weekly, every two weeks or monthly.");
-      expect(note).toContain("get their go-ahead first");
+      expect(note).toContain("Ask how often they want it: daily, weekly, every two weeks or monthly and suggest what makes the most sense.");
+      expect(note).toContain("Get their go-ahead first");
       expect(note).not.toMatch(/pricing|purchase|buy|upgrade|recharge|free|few weeks/i);
     }
   });

@@ -16,16 +16,16 @@ export const AI_VISIBILITY_NUDGE: Record<string, string> = {
   note: "Replying to reviews and posting updates can help how often AI assistants and Google recommend this business. To see how it shows up in ChatGPT, Gemini and Google's AI results, and whether that improves over time, offer an AI visibility scan. Before running one, say what it will use and get the user's go-ahead.",
 };
 
-const SCAN_OFFER = "If it already has recent scans, start from those. Otherwise offer to run one, and offer a campaign to keep tracking it. Ask how often they want it: daily, weekly, every two weeks or monthly. Say what it will use and get their go-ahead first.";
+const SCAN_OFFER = "If it already has recent scans, start from those. Otherwise offer to run one, and suggest running it as a campaign (with AI Analysis on) to keep tracking it over time. Ask how often they want it: daily, weekly, every two weeks or monthly and suggest what makes the most sense. Get their go-ahead first.";
 
 export const SCAN_SUGGESTIONS: Record<"change" | "metrics", Record<string, string>> = {
   change: {
     how: "Mention this once, briefly, after confirming what was done. Don't read it out word for word.",
-    note: `A scan shows where this business stands now on the map and in AI answers, so there's something to measure these changes against. ${SCAN_OFFER}`,
+    note: `Running a scan shows how this business is performing in real AI answers and on the map, so there's something to measure these changes against. ${SCAN_OFFER}`,
   },
   metrics: {
     how: "Mention this once, briefly, after answering the user's question. Don't read it out word for word.",
-    note: `These figures show what people did on the profile, not where the business ranks. A scan shows that, on the map and in AI answers. ${SCAN_OFFER}`,
+    note: `These figures show what people did on the profile, not anything about the visibility of the business in results. A scan shows that, on the map and in AI answers. ${SCAN_OFFER}`,
   },
 };
 
