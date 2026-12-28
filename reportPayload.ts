@@ -97,3 +97,38 @@ export function splitReportResult(report: any, fieldmask?: string): { model: any
   }
   return { model, widget };
 }
+
+/** Several reports in one call (comma-separated report keys). */
+export const REPORT_KEYS_MAX = 50;
+export const REPORT_KEYS_PATTERN = new RegExp(`^[a-f0-9]{15}(\\s*,\\s*[a-f0-9]{15}){0,${REPORT_KEYS_MAX - 1}}$`);
+/** Key figures returned per report when several are requested without a fieldmask. */
+export const REPORT_SUMMARY_FIELDMASK = "report_key,type,date,platform,place_id,keyword,location.name,brand.name,area.label,grid_size,radius,measurement,points,found_in,arp,atrp,solv,saiv,bps,unique_competitors,public_url,insights.solv_competitors";
+
+export function parseReportKeys(reportKey: string): string[] {
+  return [...new Set(reportKey.split(",").map(key => key.trim()).filter(Boolean))];
+}
+
+/** Grid points are per-report data: one report's grid is 9-441 points with every business at each. */
+export function asksForDataPoints(fieldmask?: string): boolean {
+  // At any depth: competitor and trend reports nest them (businesses.*.data_points, scans.*.data_points).
+  return !!fieldmask && fieldmask.split(",").some(path => path.trim().split(".").includes("data_points"));
+}
+
+/** Key figures per report for the other report types, when several are requested without a fieldmask. */
+export const TREND_SUMMARY_FIELDMASK = "report_key,last_date,platform,keyword,location.name,grid_size,radius,measurement,scan_count,arp,arp_move,atrp,atrp_move,solv,solv_move,saiv,saiv_move,public_url";
+export const COMPETITOR_SUMMARY_FIELDMASK = "report_key,date,platform,keyword,grid_size,radius,measurement,points,public_url,businesses.*.place_id,businesses.*.name,businesses.*.arp,businesses.*.atrp,businesses.*.solv,businesses.*.saiv";
+export const KEYWORD_SUMMARY_FIELDMASK = "report_key,last_date,keyword,location_count,scan_count,avg_arp,avg_atrp,avg_solv,public_url";
+export const LOCATION_SUMMARY_FIELDMASK = "report_key,date,place_id,location.name,keyword_count,scan_count,avg_arp,avg_atrp,avg_solv,public_url";
+
+/** Adds what-to-do-next notes to the backend's list reply; the reports themselves are untouched. */
+export function severalReportsResult(reply: any, usedDefaultFields: boolean, toolName = "getLocalFalconReport"): any {
+  const { _warnings, ...result } = reply;
+  const notes: string[] = [];
+  if (usedDefaultFields) notes.push(`No fieldmask was given, so each report has key figures only. Pass a fieldmask for other fields, or call ${toolName} with one report key for a report in full.`);
+  if (result.processing?.length) notes.push(`${result.processing.length} report(s) are still processing. Check them again later with the same report keys. Do NOT run these scans again; that would consume credits again.`);
+  if (result.unavailable?.length) notes.push(`${result.unavailable.length} report(s) could not be read; see unavailable for each key.`);
+  if (result.not_processed?.length) notes.push(`${result.not_processed.length} report(s) were not read because the time limit for one call was reached. Call ${toolName} again with the keys in not_processed.`);
+  // solv/saiv/bps/insights differ by platform, so the default field list always misses some.
+  const warnings = usedDefaultFields ? undefined : _warnings;
+  return { ...(notes.length ? { notes } : {}), ...result, ...(warnings?.length ? { _warnings: warnings } : {}) };
+}
