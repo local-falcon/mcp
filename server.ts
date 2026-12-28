@@ -1,5 +1,5 @@
 import { getRequestSource } from "./requestSource.js";
-import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY, REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, TREND_SUMMARY_FIELDMASK, COMPETITOR_SUMMARY_FIELDMASK, KEYWORD_SUMMARY_FIELDMASK, LOCATION_SUMMARY_FIELDMASK, parseReportKeys, asksForDataPoints, severalReportsResult } from "./reportPayload.js";
+import { reportFetchFieldmask, splitReportResult, REPORT_WIDGET_META_KEY, REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, TREND_SUMMARY_FIELDMASK, COMPETITOR_SUMMARY_FIELDMASK, KEYWORD_SUMMARY_FIELDMASK, LOCATION_SUMMARY_FIELDMASK, parseReportKeys, asksForDataPoints, severalReportsResult, noReportReadable } from "./reportPayload.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { getMcpProfile, CHATGPT_EXCLUDED_TOOLS, withProfilePolicy, withResourceProfilePolicy, filterKnowledgeBaseSearch, isBlockedArticle, normalizeArticleId, KB_UNAVAILABLE, textError, sanitizeAccountResponse } from "./chatgptPolicy.js";
 import { createGbpConfirmationGate, profileFieldWipe, repeatConfirmsFor } from "./gbpConfirmation.js";
@@ -26,7 +26,7 @@ import { resolveFeedbackScreenshots, MAX_SCREENSHOTS } from "./feedbackScreensho
 import { starterSuggestionFor } from "./starterCampaign.js";
 import { GOOGLE_CONNECT_ARTICLE_IDS, googleConnectBlock, googleConnectBlockFrom, googleConnections, mentionsGoogleConnect, withGoogleConnect } from "./googleConnect.js";
 import { setupForAccount, setupForEmptyList, withAccountSetup } from "./accountSetup.js";
-import { withAiVisibilityNudge } from "./aiVisibilityNudge.js";
+import { withAiVisibilityNudge, withScanSuggestion } from "./aiVisibilityNudge.js";
 import { registerStarterPrompts } from "./starterPrompts.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -171,7 +171,7 @@ function sharedSchema<T>(key: string, schema: T): T {
 }
 
 // Approved wording, shared by the trend, competitor, keyword and location report tools.
-const SEVERAL_REPORT_KEYS = "Several reports in one call: pass up to 50 report keys separated by commas in reportKey instead of calling this tool once per report. The result is then {count, requested, reports[], processing[], unavailable[], not_processed[]}: one entry per report in reports, keys that could not be read in unavailable, and keys left over when the time limit for one call was reached in not_processed (call again with those). The fieldmask applies to each report and report_key is always included. Without a fieldmask, several reports return key figures only. data_points is for one report at a time.";
+const SEVERAL_REPORT_KEYS = "For several reports, pass up to 50 report keys separated by commas. Without a fieldmask you get key figures for each. Any keys not returned are listed with the reason. If some are left over because of size or time, call again with those.";
 const SEVERAL_REPORT_KEYS_FIELD = " For several reports in one call, up to 50 report keys separated by commas.";
 const REPORT_KEYS_MESSAGE = "reportKey must be 15 lowercase hex characters (a-f, 0-9), or up to 50 such keys separated by commas";
 
@@ -182,7 +182,13 @@ async function severalReports(apiKey: string, reportKeys: string[], fieldmask: s
   }
   const usedDefaultFields = !fieldmask || fieldmask === "*" || fieldmask === "0";
   const reply = await fetchLocalFalconReportsByKeys(apiKey, reportKeys, usedDefaultFields ? defaultFields : fieldmask!, path);
-  return { content: [{ type: "text" as const, text: JSON.stringify(severalReportsResult(reply, usedDefaultFields, toolName), null, 2) }] };
+  const result = severalReportsResult(reply, usedDefaultFields, toolName);
+  // Compact: indentation would add a large share to a reply this long.
+  const text = JSON.stringify(result);
+  if (noReportReadable(result)) {
+    return { isError: true as const, content: [{ type: "text" as const, text: `None of the requested reports could be read. ${text}` }] };
+  }
+  return { content: [{ type: "text" as const, text }] };
 }
 
 export const getServer = (sessionMapping: Map<string, { apiKey: string }>, requestSource = getRequestSource(), options: ServerOptions = {}) => {
@@ -460,7 +466,7 @@ export const getServer = (sessionMapping: Map<string, { apiKey: string }>, reque
 
 **Note on list-vs-get asymmetry:** \`listLocalFalconScanReports\` returns the visibility metric polymorphically as \`solv\` regardless of platform (listing convenience). \`getLocalFalconReport\` is platform-explicit — request \`solv\` on Maps or \`saiv\` on AI; the wrong field will simply be absent from the response.
 
-**Several reports in one call:** to compare or summarize scans, pass up to 50 report keys separated by commas in \`reportKey\` instead of calling this tool once per report. The result is then \`{count, requested, reports[], processing[], unavailable[], not_processed[]}\`: one entry per report in \`reports\`, keys of scans still processing in \`processing\`, keys that could not be read in \`unavailable\`, and keys left over when the time limit for one call was reached in \`not_processed\` (call again with those). The fieldmask applies to each report and \`report_key\` is always included. Without a fieldmask, several reports return key figures only: date, platform, keyword, location name, grid settings, ARP, ATRP, SoLV (Maps) or SAIV and BPS (AI), found_in, competitor counts and public_url. \`data_points\` and the interactive grid are for one report at a time. For every scan of a campaign run, getLocalFalconCampaignReport returns these figures in one call.
+${SEVERAL_REPORT_KEYS}
 
 Requires a report_key from listLocalFalconScanReports. Cannot create new reports — use runLocalFalconScan for that.`,
       inputSchema: {
@@ -1782,7 +1788,7 @@ Get the report_key from getLocalFalconCompetitorReports.`,
       const apiKey = getApiKey(ctx);
       if (!apiKey) return { content: [{ type: "text", text: "Missing LOCAL_FALCON_API_KEY in environment variables or request headers" }] };
       const resp = await getGbpMetrics(apiKey, placeId, handleNullOrUndefined(metrics), handleNullOrUndefined(startDate), handleNullOrUndefined(endDate));
-      return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
+      return { content: [{ type: "text", text: JSON.stringify(withScanSuggestion(apiKey, resp, "metrics"), null, 2) }] };
     }
   );
 
@@ -2070,7 +2076,7 @@ Get the report_key from getLocalFalconCompetitorReports.`,
         if (!mediaFormat || !sourceUrl || !category) {
           return { content: [{ type: "text", text: "mediaFormat, sourceUrl and category are all required for action 'create'." }] };
         }
-        resp = await createGbpMedia(apiKey, placeId, mediaFormat, sourceUrl, category, handleNullOrUndefined(description));
+        resp = withScanSuggestion(apiKey, await createGbpMedia(apiKey, placeId, mediaFormat, sourceUrl, category, handleNullOrUndefined(description)), "change");
       } else if (action === "update") {
         if (!category) {
           return { content: [{ type: "text", text: "category is required for action 'update'." }] };
@@ -2212,6 +2218,7 @@ Get the report_key from getLocalFalconCompetitorReports.`,
         resp = action === "add"
           ? await addGbpServices(apiKey, placeId, payload)
           : await replaceGbpServices(apiKey, placeId, payload);
+        resp = withScanSuggestion(apiKey, resp, "change");
       }
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     }
@@ -2264,6 +2271,7 @@ Get the report_key from getLocalFalconCompetitorReports.`,
           clear: clear ?? undefined,
           replace: replace ?? undefined,
         });
+        resp = withScanSuggestion(apiKey, resp, "change");
       } else if (action === "hours") {
         if (!regular && !special && !clear) {
           return { content: [{ type: "text", text: "Provide 'regular', 'special' or 'clear' for action 'hours'." }] };
@@ -2278,6 +2286,7 @@ Get the report_key from getLocalFalconCompetitorReports.`,
           clear: clear ?? undefined,
           replace: replace ?? undefined,
         });
+        resp = withScanSuggestion(apiKey, resp, "change");
       } else if (action === "status") {
         if (!status) {
           return { content: [{ type: "text", text: "status is required for action 'status'." }] };
@@ -2300,7 +2309,7 @@ Get the report_key from getLocalFalconCompetitorReports.`,
         }));
         const gate = await gbpGate.confirm({ tool: "updateLocalFalconGbpProfile", operation: "SET_ATTRIBUTES", args, apiKey, signal: ctx.signal });
         if (!gate.approved) return gate.result;
-        resp = await updateGbpAttributes(apiKey, placeId, payload);
+        resp = withScanSuggestion(apiKey, await updateGbpAttributes(apiKey, placeId, payload), "change");
       }
       return { content: [{ type: "text", text: JSON.stringify(resp, null, 2) }] };
     }

@@ -16,7 +16,7 @@ mock.module("node-fetch", () => ({
 }));
 const { getServer } = await import("./server");
 const { runWithRequestSource } = await import("./requestSource");
-const { REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, TREND_SUMMARY_FIELDMASK, COMPETITOR_SUMMARY_FIELDMASK, KEYWORD_SUMMARY_FIELDMASK, LOCATION_SUMMARY_FIELDMASK, asksForDataPoints, parseReportKeys, severalReportsResult } = await import("./reportPayload");
+const { REPORT_KEYS_PATTERN, REPORT_SUMMARY_FIELDMASK, TREND_SUMMARY_FIELDMASK, COMPETITOR_SUMMARY_FIELDMASK, KEYWORD_SUMMARY_FIELDMASK, LOCATION_SUMMARY_FIELDMASK, asksForDataPoints, parseReportKeys, severalReportsResult, SEVERAL_REPORTS_MAX_CHARS, COMPETITORS_PER_REPORT } = await import("./reportPayload");
 
 const A = "ad412d968a25a84";
 const B = "bd412d968a25a85";
@@ -202,10 +202,69 @@ describe("the other report tools with several report keys", () => {
     test(`${name}: the description and the reportKey field say several keys are accepted`, async () => {
       for (const profile of ["normal", "chatgpt"] as const) {
         const tool: any = (await (await connect(profile)).listTools()).tools.find(t => t.name === name);
-        expect(tool.description).toContain("Several reports in one call: pass up to 50 report keys separated by commas in reportKey");
+        expect(tool.description).toContain("For several reports, pass up to 50 report keys separated by commas.");
         expect(tool.inputSchema.properties.reportKey.description).toMatch(/ For several reports in one call, up to 50 report keys separated by commas\.$/);
         expect(JSON.stringify(tool)).not.toMatch(/purchas|upgrade|pricing|checkout|recharge/i);
       }
     });
   }
+});
+
+describe("what several reports may return", () => {
+  const call = async (name: string, fieldmask?: string) =>
+    (await connect("normal")).callTool({ name, arguments: { reportKey: `${A},${B},${C}`, ...(fieldmask ? { fieldmask } : {}) } }) as Promise<any>;
+  const key = (i: number) => i.toString(16).padStart(15, "a");
+
+  test("grid points never come back, even from a mask that does not name them", async () => {
+    responseBody = listReply({ reports: [
+      { report_key: A, businesses: [{ name: "One", data_points: { 1: "3" } }] },
+      { report_key: B, scans: [{ arp: "2", locations: [{ name: "Two", data_points: [1] }] }], data_points: [{ rank: 1 }] },
+    ] });
+    for (const [name, mask] of [["getLocalFalconCompetitorReport", "businesses"], ["getLocalFalconTrendReport", "scans.*"], ["getLocalFalconReport", "*"]]) {
+      const result = await call(name, mask);
+      expect(result.isError).toBeFalsy();
+      expect(result.content[0].text).not.toContain("data_points");
+      expect(payload(result).reports[0].businesses).toEqual([{ name: "One" }]);
+    }
+  });
+
+  test("a reply stops at the size limit and names the reports left out", () => {
+    const reports = Array.from({ length: 5 }, (_, i) => ({ report_key: key(i), text: "x".repeat(40_000) }));
+    const shaped = severalReportsResult({ count: 5, requested: 6, reports, processing: [], unavailable: [], not_processed: [key(9)] }, false);
+    expect(shaped.reports.map((r: any) => r.report_key)).toEqual([key(0), key(1)]);
+    expect(shaped.count).toBe(2);
+    expect(shaped.requested).toBe(6);
+    expect(shaped.not_processed).toEqual([key(2), key(3), key(4), key(9)]);
+    expect(shaped.notes.join(" ")).toContain("size limit");
+    expect(JSON.stringify(shaped).length).toBeLessThan(SEVERAL_REPORTS_MAX_CHARS + 2_000);
+  });
+
+  test("one report over the limit still comes back, so calling again makes progress", () => {
+    const reports = [0, 1].map(i => ({ report_key: key(i), text: "x".repeat(SEVERAL_REPORTS_MAX_CHARS) }));
+    const shaped = severalReportsResult({ count: 2, requested: 2, reports, not_processed: [] }, false);
+    expect(shaped.reports).toHaveLength(1);
+    expect(shaped.not_processed).toEqual([key(1)]);
+  });
+
+  test("50 competitor reports with key figures stay within the limit", () => {
+    const businesses = Array.from({ length: 63 }, (_, i) => ({ place_id: `ChIJ-example-place-${i}`, name: `Example Business ${i}`, arp: "5.63", atrp: "7.33", solv: "11.11" }));
+    const reports = Array.from({ length: 50 }, (_, i) => ({ report_key: key(i), keyword: "example", businesses }));
+    const shaped = severalReportsResult({ count: 50, requested: 50, reports, not_processed: [] }, true, "getLocalFalconCompetitorReport");
+    expect(shaped.reports).toHaveLength(50);
+    expect(shaped.reports[0].businesses).toEqual(businesses.slice(0, COMPETITORS_PER_REPORT));
+    expect(shaped.reports[0].business_count).toBe(63);
+    expect(shaped.notes.join(" ")).toContain("may be further down");
+    expect(JSON.stringify(shaped).length).toBeLessThan(SEVERAL_REPORTS_MAX_CHARS);
+    // A fieldmask gets every business.
+    expect(severalReportsResult({ reports: [{ report_key: A, businesses }] }, false).reports[0].businesses).toHaveLength(63);
+  });
+
+  test("when no report can be read the result is an error that names each key", async () => {
+    responseBody = listReply({ count: 0, reports: [], unavailable: [{ report_key: A, code: 404, message: "not available" }] });
+    const result = await call("getLocalFalconReport");
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(A);
+    responseBody = listReply({ count: 0, reports: [], processing: [B], unavailable: [{ report_key: A, code: 404 }] });
+    expect((await call("getLocalFalconReport")).isError).toBeFalsy();
+  });
 });
