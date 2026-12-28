@@ -18,7 +18,7 @@ mock.module("node-fetch", () => ({
 const { getServer } = await import("./server");
 const { runWithRequestSource } = await import("./requestSource");
 const { replyOutcomeResult } = await import("./gbpResults");
-const { AI_VISIBILITY_NUDGE, resetNudges, withAiVisibilityNudge } = await import("./aiVisibilityNudge");
+const { AI_VISIBILITY_NUDGE, SCAN_SUGGESTIONS, resetNudges, withAiVisibilityNudge } = await import("./aiVisibilityNudge");
 
 const PLACE = "ChIJ-test-place";
 const POSTED = { code: 200, success: true, message: false, data: { count: 1, succeeded: 1, failed: 0, results: [{ place_id: PLACE, review_id: "review-1", success: true }] } };
@@ -38,6 +38,7 @@ async function session(profile: "claude" | "chatgpt" = "claude", apiKey = "test-
   open.push({ client, server });
   const call = async (name: string, args: Record<string, unknown>): Promise<any> => client.callTool({ name, arguments: args });
   return {
+    call,
     reply: () => call("manageLocalFalconGbpReviewReplies", { action: "reply", placeId: PLACE, reviewId: "review-1", reply: "Thank you!" }),
     post: (args: Record<string, unknown> = { action: "create" }) => call("manageLocalFalconGbpPosts", { placeId: PLACE, summary: "Open late on Friday.", ...args }),
   };
@@ -125,5 +126,51 @@ describe("the AI visibility note", () => {
       expect(withAiVisibilityNudge("key", value as any)).toBe(value as any);
     }
     expect(withAiVisibilityNudge("key", { success: true })).toHaveProperty("ai_visibility");
+  });
+});
+
+describe("the scan suggestion", () => {
+  const CHANGES: Array<[string, Record<string, unknown>]> = [
+    ["updateLocalFalconGbpProfile", { action: "details", updates: { websiteUri: "https://example.com" } }],
+    ["updateLocalFalconGbpProfile", { action: "hours", regular: [{ open_day: "MONDAY", open_time: "09:00", close_day: "MONDAY", close_time: "17:00" }] }],
+    ["manageLocalFalconGbpMedia", { action: "create", mediaFormat: "PHOTO", sourceUrl: "https://example.com/a.jpg", category: "INTERIOR" }],
+    ["manageLocalFalconGbpServices", { action: "add", services: [{ name: "Repairs" }] }],
+  ];
+
+  test("comes with a successful profile, photo or service change, in both profiles", async () => {
+    for (const profile of ["claude", "chatgpt"] as const) for (const [name, args] of CHANGES) {
+      const { scan_suggestion, ...rest } = bodyOf(await (await session(profile)).call(name, { placeId: PLACE, ...args }));
+      expect(scan_suggestion).toEqual(SCAN_SUGGESTIONS.change);
+      expect(rest).toEqual(POSTED);
+      resetNudges();
+    }
+  });
+
+  test("comes with performance figures in its own words", async () => {
+    const { call } = await session();
+    expect(bodyOf(await call("getLocalFalconGbpPerformanceMetrics", { placeId: PLACE })).scan_suggestion).toEqual(SCAN_SUGGESTIONS.metrics);
+    expect(bodyOf(await call("getLocalFalconGbpPerformanceMetrics", { placeId: PLACE }))).toEqual(POSTED);
+  });
+
+  test("an account gets one note a day, whichever kind comes first", async () => {
+    const { call, reply } = await session();
+    expect(bodyOf(await reply())).toHaveProperty("ai_visibility");
+    expect(bodyOf(await call("getLocalFalconGbpPerformanceMetrics", { placeId: PLACE }))).toEqual(POSTED);
+  });
+
+  test("does not come with a status change, a removal or a refused change", async () => {
+    const { call } = await session();
+    expect(bodyOf(await call("updateLocalFalconGbpProfile", { action: "status", placeId: PLACE, status: "CLOSED_TEMPORARILY" }))).toEqual(POSTED);
+    expect(bodyOf(await call("manageLocalFalconGbpServices", { action: "remove", placeId: PLACE, names: ["Repairs"] }))).toEqual(POSTED);
+    replyBody = { code: 400, success: false, message: "Not valid." };
+    expect(JSON.stringify(await call(...CHANGES[0].map((v, i) => i ? { placeId: PLACE, ...(v as object) } : v) as [string, Record<string, unknown>]))).not.toContain("scan_suggestion");
+  });
+
+  test("asks how often, names no interval as the right one, and says nothing about prices", () => {
+    for (const { note } of Object.values(SCAN_SUGGESTIONS)) {
+      expect(note).toContain("Ask how often they want it: daily, weekly, every two weeks or monthly.");
+      expect(note).toContain("get their go-ahead first");
+      expect(note).not.toMatch(/pricing|purchase|buy|upgrade|recharge|free|few weeks/i);
+    }
   });
 });

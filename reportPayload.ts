@@ -120,15 +120,61 @@ export const COMPETITOR_SUMMARY_FIELDMASK = "report_key,date,platform,keyword,gr
 export const KEYWORD_SUMMARY_FIELDMASK = "report_key,last_date,keyword,location_count,scan_count,avg_arp,avg_atrp,avg_solv,public_url";
 export const LOCATION_SUMMARY_FIELDMASK = "report_key,date,place_id,location.name,keyword_count,scan_count,avg_arp,avg_atrp,avg_solv,public_url";
 
-/** Adds what-to-do-next notes to the backend's list reply; the reports themselves are untouched. */
+/** Competitors listed per report when several are requested without a fieldmask. */
+export const COMPETITORS_PER_REPORT = 10;
+/** Most characters of report data in one reply for several reports. */
+export const SEVERAL_REPORTS_MAX_CHARS = 100_000;
+
+/** Grid points at any depth. A mask such as `businesses` or `scans.*` selects them without naming them. */
+function withoutGridPoints(value: any): any {
+  if (Array.isArray(value)) return value.map(withoutGridPoints);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== "data_points").map(([key, child]) => [key, withoutGridPoints(child)]));
+}
+
+/** The API lists competitors from most to least visible. */
+function topCompetitors(report: any): any {
+  if (!Array.isArray(report?.businesses) || report.businesses.length <= COMPETITORS_PER_REPORT) return report;
+  return { ...report, business_count: report.businesses.length, businesses: report.businesses.slice(0, COMPETITORS_PER_REPORT) };
+}
+
+/** The reports that fit in one reply, in order. The first always does, so calling again makes progress. */
+function reportsThatFit(reports: any[]): any[] {
+  let size = 0;
+  const end = reports.findIndex((report, index) => {
+    size += JSON.stringify(report).length;
+    return index > 0 && size > SEVERAL_REPORTS_MAX_CHARS;
+  });
+  return end === -1 ? reports : reports.slice(0, end);
+}
+
+/** The backend's list reply without grid points, kept to a readable size, with what-to-do-next notes. */
 export function severalReportsResult(reply: any, usedDefaultFields: boolean, toolName = "getLocalFalconReport"): any {
   const { _warnings, ...result } = reply;
+  const all: any[] = reply.reports.map((report: any) => {
+    const clean = withoutGridPoints(report);
+    return usedDefaultFields ? topCompetitors(clean) : clean;
+  });
+  const reports = reportsThatFit(all);
+  const leftOut = all.slice(reports.length).map(report => report.report_key);
+  result.reports = reports;
+  if (leftOut.length) {
+    result.count = reports.length;
+    result.not_processed = [...leftOut, ...(result.not_processed ?? [])];
+  }
+
   const notes: string[] = [];
   if (usedDefaultFields) notes.push(`No fieldmask was given, so each report has key figures only. Pass a fieldmask for other fields, or call ${toolName} with one report key for a report in full.`);
+  if (reports.some(report => report?.business_count)) notes.push(`Only the ${COMPETITORS_PER_REPORT} most visible businesses are listed per report; business_count is how many there are. The user's own business may be further down.`);
   if (result.processing?.length) notes.push(`${result.processing.length} report(s) are still processing. Check them again later with the same report keys. Do NOT run these scans again; that would consume credits again.`);
   if (result.unavailable?.length) notes.push(`${result.unavailable.length} report(s) could not be read; see unavailable for each key.`);
-  if (result.not_processed?.length) notes.push(`${result.not_processed.length} report(s) were not read because the time limit for one call was reached. Call ${toolName} again with the keys in not_processed.`);
+  if (result.not_processed?.length) notes.push(`${result.not_processed.length} report(s) were left out because one call reached its ${leftOut.length ? "size" : "time"} limit. Call ${toolName} again with the keys in not_processed${leftOut.length ? ", or ask for fewer fields" : ""}.`);
   // solv/saiv/bps/insights differ by platform, so the default field list always misses some.
   const warnings = usedDefaultFields ? undefined : _warnings;
   return { ...(notes.length ? { notes } : {}), ...result, ...(warnings?.length ? { _warnings: warnings } : {}) };
+}
+
+/** Nothing was read and nothing is pending: every key was refused. */
+export function noReportReadable(result: any): boolean {
+  return !result.reports.length && !result.processing?.length && !result.not_processed?.length && result.unavailable?.length > 0;
 }
