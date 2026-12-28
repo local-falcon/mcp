@@ -8,7 +8,7 @@ const realFetch = globalThis.fetch;
 const saved = { url: process.env.PUBLIC_BASE_URL, id: process.env.HUBSPOT_CLIENT_ID, secret: process.env.HUBSPOT_CLIENT_SECRET };
 let server: Server;
 let base = "";
-let sent: { url: string; body: URLSearchParams }[] = [];
+let sent: { url: string; body: URLSearchParams; authorization: string | null }[] = [];
 
 function restore(name: string, value: string | undefined): void {
   if (value === undefined) delete process.env[name];
@@ -16,12 +16,12 @@ function restore(name: string, value: string | undefined): void {
 }
 
 /** Stands in for HubSpot. Anything else goes to the local test server. */
-function fakeHubSpot(answer: () => Response): void {
+function fakeHubSpot(answer: () => Response, details: () => Response = () => Response.json({ portalId: 1 })): void {
   globalThis.fetch = (async (input: any, init?: any) => {
     const url = String(typeof input === "string" ? input : input.url);
     if (url.startsWith(base)) return realFetch(input, init);
-    sent.push({ url, body: new URLSearchParams(String(init?.body)) });
-    return answer();
+    sent.push({ url, body: new URLSearchParams(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
+    return url.endsWith("/token") ? answer() : details();
   }) as typeof fetch;
 }
 
@@ -72,7 +72,7 @@ describe("HubSpot install page", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://app-eu1.hubspot.com/done?x=1");
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
     expect(sent[0].url).toBe("https://api.hubspot.com/oauth/2026-09/token");
     expect(Object.fromEntries(sent[0].body)).toEqual({
       grant_type: "authorization_code",
@@ -81,6 +81,31 @@ describe("HubSpot install page", () => {
       redirect_uri: "https://mcp.example.com/hubspot/install",
       code: "c-1",
     });
+  });
+
+  test("uses the new token once to confirm the install", async () => {
+    configure();
+    fakeHubSpot(tokens);
+    await install({ code: "c-1" });
+    expect(sent.map(s => s.url)).toEqual([
+      "https://api.hubspot.com/oauth/2026-09/token",
+      "https://api.hubapi.com/account-info/2026-09/details",
+    ]);
+    expect(sent[1].authorization).toBe("Bearer access-secret");
+  });
+
+  test("a failed confirmation does not undo the install", async () => {
+    configure();
+    for (const [answer, details] of [
+      [tokens, () => Response.json({ message: "no" }, { status: 403 })],
+      [tokens, () => { throw new Error("offline"); }],
+      [() => new Response("not json"), undefined],
+    ] as [() => Response, (() => Response) | undefined][]) {
+      fakeHubSpot(answer, details);
+      const res = await install({ code: "c-1", returnUrl: "https://app.hubspot.com/done" });
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("https://app.hubspot.com/done");
+    }
   });
 
   test("a missing code is refused without calling HubSpot", async () => {
@@ -102,6 +127,7 @@ describe("HubSpot install page", () => {
       expect(res.status).toBe(status);
       expect(await res.text()).toContain("was not installed");
     }
+    expect(sent.every(s => s.url.endsWith("/token"))).toBe(true);
   });
 
   test("the code, secret and tokens are never logged", async () => {
@@ -112,12 +138,14 @@ describe("HubSpot install page", () => {
     try {
       fakeHubSpot(tokens);
       await install({ code: "one-time-code" });
+      fakeHubSpot(tokens, () => { throw new Error("access-secret refused"); });
+      await install({ code: "one-time-code" });
       fakeHubSpot(() => Response.json({ message: "one-time-code refused" }, { status: 400 }));
       await install({ code: "one-time-code" });
     } finally {
       Object.assign(console, real);
     }
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(5);
     expect(lines.join("\n")).not.toMatch(/one-time-code|app-secret|access-secret|refresh-secret/);
   });
 });
