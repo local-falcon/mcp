@@ -5,16 +5,19 @@ import { resolveBaseUrl } from "./oauth/baseUrl.js";
  * Last step of installing the HubSpot app.
  *
  * HubSpot counts an app as installed once its one-time code has been exchanged
- * for tokens. This server never calls HubSpot's API: HubSpot connects to /mcp
- * with the user's own Local Falcon sign-in. So the tokens are dropped, and
- * nothing about the HubSpot account is stored or logged.
+ * for tokens. The access token is then used once, to confirm that the new
+ * install works. After that HubSpot connects to /mcp with the user's own Local
+ * Falcon sign-in, so the tokens are dropped, and nothing about the HubSpot
+ * account is stored or logged.
  *
  * Off (404) unless HUBSPOT_CLIENT_ID and HUBSPOT_CLIENT_SECRET are both set.
  */
 export const HUBSPOT_INSTALL_PATH = "/hubspot/install";
 const TOKEN_URL = "https://api.hubspot.com/oauth/2026-09/token";
+const ACCOUNT_URL = "https://api.hubapi.com/account-info/2026-09/details";
 const DEFAULT_RETURN_URL = "https://app.hubspot.com/";
 const TIMEOUT_MS = 15_000;
+const CONFIRM_TIMEOUT_MS = 5_000;
 
 /**
  * Where to send the browser afterwards. HubSpot passes returnUrl, but anyone can
@@ -44,6 +47,28 @@ function sendFailure(res: Response, status: number): void {
     );
 }
 
+/**
+ * Reads the account's basic details once with the new token. The app is already
+ * installed by now, so a problem here is logged and never shown as a failure.
+ */
+async function confirmInstall(accessToken: unknown): Promise<void> {
+  if (typeof accessToken !== "string" || !accessToken) {
+    console.error("[HubSpot] Install not confirmed: no access token");
+    return;
+  }
+  try {
+    const response = await fetch(ACCOUNT_URL, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(CONFIRM_TIMEOUT_MS),
+    });
+    await response.body?.cancel();
+    if (response.ok) console.log("[HubSpot] Install confirmed");
+    else console.error(`[HubSpot] Install not confirmed: account details answered ${response.status}`);
+  } catch (error) {
+    console.error(`[HubSpot] Install not confirmed: ${error instanceof Error ? error.name : "unknown error"}`);
+  }
+}
+
 export function setupHubSpotInstall(app: Application): void {
   app.get(HUBSPOT_INSTALL_PATH, async (req: Request, res: Response): Promise<void> => {
     res.set({
@@ -66,6 +91,7 @@ export function setupHubSpotInstall(app: Application): void {
       return;
     }
 
+    let accessToken: unknown;
     try {
       const response = await fetch(TOKEN_URL, {
         method: "POST",
@@ -79,13 +105,15 @@ export function setupHubSpotInstall(app: Application): void {
         }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      // The body holds tokens, or details about the code. Neither is read or logged.
-      await response.body?.cancel();
       if (!response.ok) {
+        // The body can repeat the code, so it is not read or logged.
+        await response.body?.cancel();
         console.error(`[HubSpot] Install failed: token exchange answered ${response.status}`);
         sendFailure(res, response.status >= 500 ? 502 : 400);
         return;
       }
+      // An unreadable answer does not undo the install.
+      accessToken = ((await response.json().catch(() => null)) as { access_token?: unknown } | null)?.access_token;
     } catch (error) {
       console.error(`[HubSpot] Install failed: ${error instanceof Error ? error.name : "unknown error"}`);
       sendFailure(res, 502);
@@ -93,6 +121,7 @@ export function setupHubSpotInstall(app: Application): void {
     }
 
     console.log("[HubSpot] App installed");
+    await confirmInstall(accessToken);
     res.redirect(hubspotReturnUrl(returnUrl));
   });
 }
