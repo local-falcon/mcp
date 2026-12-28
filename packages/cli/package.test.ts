@@ -71,7 +71,7 @@ describe("the licences of other packages", () => {
   test("are there for every package in the bundle, whole", () => {
     const notices = readFileSync(join(copy, "dist", NOTICES_FILE), "utf8");
     // The bundler marks where each module starts.
-    const names = new Set([...bundle.matchAll(/^\/\/#region .*node_modules\/((?:@[^/]+\/)?[^/]+)\//gm)].map((match) => match[1]));
+    const names = new Set([...bundle.matchAll(/^\/\/(?:#region)? .*node_modules\/((?:@[^/]+\/)?[^/]+)\//gm)].map((match) => match[1]));
     expect(names.size).toBeGreaterThan(5);
     expect([...notices.matchAll(/^-{72}\n(\S+) \d/gm)].map((match) => match[1])).toEqual([...names].sort());
     for (const name of names) {
