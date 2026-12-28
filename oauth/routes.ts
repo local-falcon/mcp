@@ -190,9 +190,10 @@ function generateErrorPage(error: string, errorDescription: string): string {
 function generateSuccessPage(redirectUrl: string, nonce: string): string {
   // Attribute context: full HTML escaping. Script context: a JSON literal via
   // jsonForScript rather than hand-rolled quote escaping, so there is no way to
-  // break out of the string. The URL itself is already constrained to https or
-  // loopback by checkRedirectUri (see oauth/clientStore.ts), which is what keeps
-  // a javascript: URL out of the href below.
+  // break out of the string. The URL itself is already constrained to https,
+  // loopback or a listed app address by checkRedirectUri (see
+  // oauth/clientStore.ts), which is what keeps a javascript: URL out of the href
+  // below.
   const safeUrl = escapeHtml(redirectUrl);
 
   return `<!DOCTYPE html>
@@ -417,7 +418,7 @@ async function handleCallback(req: Request, res: Response): Promise<void> {
     redirectUrl.searchParams.set("code", code as string);
     redirectUrl.searchParams.set("state", state as string);
     // The full address carries the authorization code, so only where it goes is logged.
-    console.log(`[OAuth] Showing success page, will redirect to: ${redirectUrl.origin}`);
+    console.log(`[OAuth] Showing success page, will redirect to: ${redirectUrl.protocol}//${redirectUrl.host}`);
     sendNoncedPage(res, 200, (nonce) => generateSuccessPage(redirectUrl.toString(), nonce));
     return;
   }

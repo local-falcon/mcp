@@ -88,6 +88,15 @@ test("/oauth/callback delivers the authorization code without logging it", async
   expect(lines.join("\n")).not.toContain("one-time-code");
 });
 
+test("/oauth/callback sends a desktop app its code and state", async () => {
+  const app = "cursor://anysphere.cursor-mcp/oauth/callback";
+  const location = await authorize(app, "st-app");
+  expect(location.searchParams.get("source_app")).toBe("cursor");
+  const res = await fetch(`${base}/oauth/callback?code=c-1&state=st-app`);
+  expect(res.status).toBe(200);
+  expect(await res.text()).toContain(`<a href="${app}?code=c-1&amp;state=st-app">`);
+});
+
 describe("/oauth/token sends source_app to Local Falcon", () => {
   test("ChatGPT token exchange", async () => {
     const realFetch = globalThis.fetch;

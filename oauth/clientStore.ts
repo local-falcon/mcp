@@ -21,7 +21,7 @@
  *     userinfo component.
  *   - Its scheme is https:, or http: with a loopback host (RFC 8252 §7.3).
  *     Every other scheme — javascript:, data:, file:, private-use app schemes —
- *     is rejected.
+ *     is rejected, except the exact desktop app addresses in TRUSTED_APP_URIS.
  *   - Its host is a loopback address, OR is (or is a subdomain of) a trusted
  *     MCP client platform domain.
  *
@@ -77,6 +77,23 @@ const TRUSTED_REDIRECT_DOMAINS = [
   // Our own domain
   "localfalcon.com",
 ];
+
+/**
+ * Desktop apps that receive the code through their own URL scheme. Compared as
+ * whole strings, so no other path, query or scheme is trusted.
+ *
+ * Like loopback, such an address only opens an app on the user's own computer.
+ * Another app there could claim the same scheme, but the code is useless without
+ * the PKCE verifier, which /oauth/authorize requires (RFC 8252 §8.1).
+ *
+ * Claude Desktop's claude:// address is left out on purpose: when it is refused,
+ * the app signs in through loopback, which does not depend on the browser
+ * opening an app from our page.
+ */
+const TRUSTED_APP_URIS = new Set([
+  // Cursor registers this one together with its https and loopback addresses
+  "cursor://anysphere.cursor-mcp/oauth/callback",
+]);
 
 /** Shape of a bare domain: labels of [a-z0-9-] joined by dots, at least one dot. */
 const BARE_DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
@@ -264,10 +281,14 @@ export function checkRedirectUri(uri: string): RedirectUriDecision {
     return { allowed: false, reason: "userinfo-not-allowed" };
   }
 
+  if (TRUSTED_APP_URIS.has(uri)) {
+    return { allowed: true, reason: "trusted-app" };
+  }
+
   const loopback = isLoopbackHost(parsed.hostname);
 
   // Scheme allowlist. http: is permitted only for loopback, per RFC 8252 §7.3.
-  // This is what rejects javascript:, data:, file: and private-use app schemes.
+  // This is what rejects javascript:, data:, file: and other app schemes.
   if (parsed.protocol === "http:") {
     if (!loopback) {
       return { allowed: false, reason: "http-requires-loopback-host" };
