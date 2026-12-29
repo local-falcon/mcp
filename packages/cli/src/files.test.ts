@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renameFile } from "./files.js";
@@ -40,11 +40,27 @@ test.skipIf(process.platform !== "win32")("a file that another program lets go o
   const [from, to] = [join(dir, "new"), join(dir, "old")];
   writeFileSync(from, "new");
   writeFileSync(to, "old");
-  const script = "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'None'); 'held'; Start-Sleep -Milliseconds 150; $f.Close()";
+  const script = "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'None'); 'held'; [Threading.Thread]::Sleep(20000)";
   const holder = spawn("powershell.exe", ["-NoProfile", "-Command", script], { env: { ...process.env, HELD: to }, stdio: ["ignore", "pipe", "ignore"] });
   const ended = new Promise((resolve) => holder.on("close", resolve));
-  await new Promise((resolve) => holder.stdout.once("data", resolve));
-  renameFile(from, to);
-  expect(readFileSync(to, "utf8")).toBe("new");
-  await ended;
+  // The holder is ended by the first rename it blocks. If it let go after a set time instead, a slow machine could take longer than the tries last.
+  let blocked = 0;
+  const rename = (a: string, b: string) => {
+    try {
+      renameSync(a, b);
+    } catch (error) {
+      blocked++;
+      holder.kill();
+      throw error;
+    }
+  };
+  try {
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    renameFile(from, to, process.platform, rename as typeof renameSync);
+    expect(blocked).toBeGreaterThan(0);
+    expect(readFileSync(to, "utf8")).toBe("new");
+  } finally {
+    holder.kill();
+    await ended;
+  }
 }, 20_000);
