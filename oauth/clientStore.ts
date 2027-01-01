@@ -23,7 +23,8 @@
  *     Every other scheme — javascript:, data:, file:, private-use app schemes —
  *     is rejected, except the exact desktop app addresses in TRUSTED_APP_URIS.
  *   - Its host is a loopback address, OR is (or is a subdomain of) a trusted
- *     MCP client platform domain.
+ *     MCP client platform domain, OR the whole URI is one of Microsoft's
+ *     connector callbacks in MICROSOFT_CONNECTOR_URIS.
  *
  * Both branches are stateless, so the policy survives redeploys and works
  * identically across replicas.
@@ -93,6 +94,17 @@ const TRUSTED_REDIRECT_DOMAINS = [
 const TRUSTED_APP_URIS = new Set([
   // Cursor registers this one together with its https and loopback addresses
   "cursor://anysphere.cursor-mcp/oauth/callback",
+]);
+
+/**
+ * Microsoft's Power Platform sign-in callbacks for the Local Falcon connector
+ * (Copilot Studio and Microsoft's MCP server catalog). Compared as whole URIs:
+ * the consent hosts serve every Power Platform connector, so only this
+ * connector's path is trusted.
+ */
+const MICROSOFT_CONNECTOR_URIS = new Set([
+  "https://global.consent.azure-apim.net/redirect/localfalcon",
+  "https://global-test.consent.azure-apim.net/redirect/localfalcon",
 ]);
 
 /** Shape of a bare domain: labels of [a-z0-9-] joined by dots, at least one dot. */
@@ -307,6 +319,11 @@ export function checkRedirectUri(uri: string): RedirectUriDecision {
   // reason reflects the narrower grant when both would allow it.
   if (isTrustedUri(uri)) {
     return { allowed: true, reason: "operator-allowlisted-uri" };
+  }
+
+  const normalised = normaliseUri(uri);
+  if (normalised !== null && MICROSOFT_CONNECTOR_URIS.has(normalised)) {
+    return { allowed: true, reason: "microsoft-connector" };
   }
 
   if (isTrustedHost(parsed.hostname)) {
