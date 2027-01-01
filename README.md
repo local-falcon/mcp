@@ -56,6 +56,21 @@ If your MCP client does not support OAuth, you can use your Local Falcon API key
 
 The API key is not accepted in the URL. A request that carries it only as a query parameter is refused.
 
+### Agent Foundation (a13n)
+
+Local Falcon is listed as a built-in remote MCP preset in [Agent Foundation (a13n)](https://a13n.dev/integrations/#local-falcon). To add it via Harness UI YAML configuration:
+
+```yaml
+schema_version: "2"
+kind: mcp_server
+id: mcp-local-falcon
+name: Local Falcon
+transport:
+  url: https://mcp.localfalcon.com
+  oauth:
+    registration: dcr
+```
+
 ---
 
 ## Running via Remote (HTTP)
