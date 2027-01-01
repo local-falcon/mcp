@@ -51,8 +51,17 @@ const EXTRA_HOSTS: Array<{ app: SourceApp; hosts: string[] }> = [
   { app: "grok", hosts: ["x.ai", "grok.com"] },
   // Cursor's desktop app address, cursor://anysphere.cursor-mcp/oauth/callback
   { app: "cursor", hosts: ["anysphere.cursor-mcp"] },
-  // Microsoft 365 Copilot redirects through Teams.
-  { app: "copilot", hosts: ["copilotstudio.microsoft.com", "teams.microsoft.com"] },
+  // Microsoft 365 Copilot redirects through Teams; Microsoft's Power Platform
+  // connector (Copilot Studio, MCP server catalog) through its consent hosts.
+  {
+    app: "copilot",
+    hosts: [
+      "copilotstudio.microsoft.com",
+      "teams.microsoft.com",
+      "global.consent.azure-apim.net",
+      "global-test.consent.azure-apim.net",
+    ],
+  },
   { app: "stackmint", hosts: ["stackmint.ai"] },
   { app: "viktor", hosts: ["viktor.com"] },
   { app: "coxauto", hosts: ["coxautoinc.com"] },
