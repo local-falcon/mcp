@@ -23,8 +23,8 @@
  *     Every other scheme — javascript:, data:, file:, private-use app schemes —
  *     is rejected, except the exact desktop app addresses in TRUSTED_APP_URIS.
  *   - Its host is a loopback address, OR is (or is a subdomain of) a trusted
- *     MCP client platform domain, OR the whole URI is one of Microsoft's
- *     connector callbacks in MICROSOFT_CONNECTOR_URIS.
+ *     MCP client platform domain, OR it is a callback on Microsoft's connector
+ *     sign-in relay (see isMicrosoftConsentRelay).
  *
  * Both branches are stateless, so the policy survives redeploys and works
  * identically across replicas.
@@ -97,15 +97,35 @@ const TRUSTED_APP_URIS = new Set([
 ]);
 
 /**
- * Microsoft's Power Platform sign-in callbacks for the Local Falcon connector
- * (Copilot Studio and Microsoft's MCP server catalog). Compared as whole URIs:
- * the consent hosts serve every Power Platform connector, so only this
- * connector's path is trusted.
+ * Microsoft's sign-in relay for Power Platform connectors. Copilot Studio,
+ * Azure AI Foundry, Power Automate and Microsoft's MCP server catalog all send
+ * the user back through it, and it hands the code only to the connection that
+ * the signed-in user is creating.
+ *
+ * Each connector has its own callback path on these hosts: /redirect alone, or
+ * /redirect/ followed by one segment naming the connector (for example
+ * /redirect/ahrefsmcp, or a per-connection id such as
+ * /redirect/485ada2885714672ad61a30e33efd6d3). Microsoft writes other
+ * characters in that segment as dash codes, so it holds only letters, digits
+ * and dashes. Nothing else on these hosts is trusted: no other path, query,
+ * port or subdomain.
  */
-const MICROSOFT_CONNECTOR_URIS = new Set([
-  "https://global.consent.azure-apim.net/redirect/localfalcon",
-  "https://global-test.consent.azure-apim.net/redirect/localfalcon",
+const MICROSOFT_CONSENT_HOSTS = new Set([
+  "global.consent.azure-apim.net",
+  "global-test.consent.azure-apim.net",
 ]);
+const MICROSOFT_CONSENT_PATH = /^\/redirect(?:\/[A-Za-z0-9-]{1,200})?$/;
+
+/** Whether a parsed URI is a callback on Microsoft's connector sign-in relay. */
+function isMicrosoftConsentRelay(parsed: URL): boolean {
+  return (
+    parsed.protocol === "https:" &&
+    parsed.port === "" &&
+    parsed.search === "" &&
+    MICROSOFT_CONSENT_HOSTS.has(parsed.hostname) &&
+    MICROSOFT_CONSENT_PATH.test(parsed.pathname)
+  );
+}
 
 /** Shape of a bare domain: labels of [a-z0-9-] joined by dots, at least one dot. */
 const BARE_DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
@@ -321,8 +341,7 @@ export function checkRedirectUri(uri: string): RedirectUriDecision {
     return { allowed: true, reason: "operator-allowlisted-uri" };
   }
 
-  const normalised = normaliseUri(uri);
-  if (normalised !== null && MICROSOFT_CONNECTOR_URIS.has(normalised)) {
+  if (isMicrosoftConsentRelay(parsed)) {
     return { allowed: true, reason: "microsoft-connector" };
   }
 
